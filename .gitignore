@@ -3,3 +3,4 @@ dist/
 *.tsbuildinfo
 e2e-screenshot.png
 .DS_Store
+wasm/target/

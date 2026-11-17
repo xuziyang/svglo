@@ -8,7 +8,15 @@ import { PreviewPane, type PreviewView } from './components/PreviewPane';
 import { useVTracer, type ConvertResult } from './hooks/useVTracer';
 import { t } from './i18n';
 import { trackEvent } from './lib/analytics';
-import { DEFAULT_CONFIG, PRESETS, type Preset, type PresetId } from './lib/presets';
+import { analyzeImageForPreset, type SmartRecommendation } from './lib/imageAnalysis';
+import {
+  buildShrinkPatch,
+  DEFAULT_CONFIG,
+  PRESETS,
+  SEGMENTATION_CONFIG_KEYS,
+  type Preset,
+  type PresetId,
+} from './lib/presets';
 import type { VTracerConfig } from './lib/vtracer';
 
 /** Every way a file can reach the workspace; reported with `image_uploaded`. */
@@ -24,6 +32,7 @@ export default function App() {
   // the latest values without re-subscribing on every change: config determines
   // what a new image converts with, preset identifies the result in analytics.
   const configRef = useRef<VTracerConfig>(DEFAULT_CONFIG);
+  const prevDispatchedConfigRef = useRef<VTracerConfig>(DEFAULT_CONFIG);
   const presetRef = useRef<PresetId>('default');
   const hasImageRef = useRef(false);
   const urlRef = useRef<string | null>(null);
@@ -38,6 +47,11 @@ export default function App() {
   const [selectedPresetId, setSelectedPresetId] = useState<PresetId>('default');
   const [view, setView] = useState<PreviewView>('after');
   const [copied, setCopied] = useState(false);
+  const [smartRecommendation, setSmartRecommendation] = useState<SmartRecommendation | null>(null);
+  const [shrinkSession, setShrinkSession] = useState<{
+    originalConfig: VTracerConfig;
+    baselineBytes: number;
+  } | null>(null);
 
   useEffect(() => {
     configRef.current = config;
@@ -83,6 +97,8 @@ export default function App() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0);
       setImageDims({ w: img.naturalWidth, h: img.naturalHeight });
+      setSmartRecommendation(analyzeImageForPreset(canvas));
+      prevDispatchedConfigRef.current = configRef.current;
       convert(canvas, svg, configRef.current, { trigger: 'image', onDone: reportConversion });
     };
     img.src = imageSrc;
@@ -92,15 +108,23 @@ export default function App() {
   }, [imageSrc, convert, reportConversion]);
 
   // Config change: debounce, then re-convert using the pixels already on the
-  // canvas (no need to re-decode the source image).
+  // canvas (no need to re-decode the source image). Cached curve/palette params
+  // use a tighter debounce than full segmentation changes.
   useEffect(() => {
     if (!hasImageRef.current) return;
+    const prev = prevDispatchedConfigRef.current;
+    const keys = Object.keys(DEFAULT_CONFIG) as (keyof VTracerConfig)[];
+    const needsSegmentation = keys.some(
+      (key) => prev[key] !== config[key] && SEGMENTATION_CONFIG_KEYS.has(key),
+    );
+    const delay = needsSegmentation ? 280 : 120;
     const timer = setTimeout(() => {
       const canvas = canvasRef.current;
       const svg = svgRef.current;
       if (!canvas || !svg) return;
+      prevDispatchedConfigRef.current = config;
       convert(canvas, svg, config, { trigger: 'config', onDone: reportConversion });
-    }, 300);
+    }, delay);
     return () => clearTimeout(timer);
   }, [config, convert, reportConversion]);
 
@@ -120,6 +144,8 @@ export default function App() {
       setImageSrc(url);
       setView('after');
       setCopied(false);
+      setSmartRecommendation(null);
+      setShrinkSession(null);
       // Keep converter config/preset; a new convert will start from the image-load effect.
     },
     [clearResult],
@@ -140,6 +166,8 @@ export default function App() {
     setImageSrc(null);
     setImageDims(null);
     setCopied(false);
+    setSmartRecommendation(null);
+    setShrinkSession(null);
   }, [reset]);
 
   const handleExample = useCallback(() => {
@@ -187,6 +215,7 @@ export default function App() {
     const canvas = canvasRef.current;
     const svg = svgRef.current;
     if (!canvas || !svg || !hasImageRef.current) return;
+    prevDispatchedConfigRef.current = config;
     convert(canvas, svg, config, { trigger: 'retry', onDone: reportConversion });
   }, [config, convert, reportConversion]);
 
@@ -224,10 +253,13 @@ export default function App() {
     trackEvent('preset_selected', { preset: preset.id });
     setSelectedPresetId(preset.id);
     setConfig(preset.config);
+    setSmartRecommendation(null);
+    setShrinkSession(null);
   }, []);
 
   const updateConfig = useCallback((partial: Partial<VTracerConfig>) => {
     setConfig((prev) => ({ ...prev, ...partial }));
+    setShrinkSession(null);
   }, []);
 
   const selectedPreset = useMemo(
@@ -242,7 +274,42 @@ export default function App() {
 
   const handleResetPreset = useCallback(() => {
     setConfig(selectedPreset.config);
+    setShrinkSession(null);
   }, [selectedPreset]);
+
+  const handleApplyRecommendation = useCallback(() => {
+    if (!smartRecommendation) return;
+    const preset = PRESETS.find((p) => p.id === smartRecommendation.presetId);
+    if (!preset) return;
+    trackEvent('preset_selected', { preset: preset.id });
+    setSelectedPresetId(preset.id);
+    setConfig(
+      smartRecommendation.patch
+        ? { ...preset.config, ...smartRecommendation.patch }
+        : preset.config,
+    );
+    setSmartRecommendation(null);
+    setShrinkSession(null);
+  }, [smartRecommendation]);
+
+  const handleDismissRecommendation = useCallback(() => {
+    setSmartRecommendation(null);
+  }, []);
+
+  const shrinkPatch = useMemo(() => buildShrinkPatch(config), [config]);
+
+  const handleShrink = useCallback(() => {
+    if (!shrinkPatch || !svgString) return;
+    const currentBytes = new Blob([svgString]).size;
+    setShrinkSession((prev) => prev ?? { originalConfig: config, baselineBytes: currentBytes });
+    setConfig((prev) => ({ ...prev, ...shrinkPatch }));
+  }, [shrinkPatch, svgString, config]);
+
+  const handleUndoShrink = useCallback(() => {
+    if (!shrinkSession) return;
+    setConfig(shrinkSession.originalConfig);
+    setShrinkSession(null);
+  }, [shrinkSession]);
 
   return (
     <div className="app">
@@ -290,6 +357,9 @@ export default function App() {
               selectedPresetId={selectedPresetId}
               isCustomized={isCustomized}
               onResetPreset={handleResetPreset}
+              smartRecommendation={smartRecommendation}
+              onApplyRecommendation={handleApplyRecommendation}
+              onDismissRecommendation={handleDismissRecommendation}
             />
             <PreviewPane
               imageSrc={imageSrc}
@@ -310,6 +380,10 @@ export default function App() {
               onDownload={handleDownload}
               onCopy={handleCopy}
               copied={copied}
+              canShrink={shrinkPatch !== null}
+              shrinkBaselineBytes={shrinkSession?.baselineBytes ?? null}
+              onShrink={handleShrink}
+              onUndoShrink={handleUndoShrink}
             />
           </div>
         )}

@@ -20,9 +20,17 @@ import { Segmented } from './Segmented';
 
 export type PreviewView = 'before' | 'after' | 'compare';
 
-/** Soft thresholds for result-size warnings (UX only). */
-const LARGE_SVG_BYTES = 500 * 1024;
-const MANY_PATHS = 2000;
+/** Soft thresholds for result-size warnings and inline shrink controls (UX only). */
+const LARGE_SVG_BYTES = 300 * 1024;
+const MANY_PATHS = 1500;
+const SHRINKABLE_BYTES = 25 * 1024;
+const SHRINKABLE_PATHS = 100;
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 interface PreviewPaneProps {
   imageSrc: string | null;
@@ -43,6 +51,10 @@ interface PreviewPaneProps {
   onDownload: () => void;
   onCopy: () => void;
   copied: boolean;
+  canShrink: boolean;
+  shrinkBaselineBytes: number | null;
+  onShrink: () => void;
+  onUndoShrink: () => void;
 }
 
 export function PreviewPane(props: PreviewPaneProps) {
@@ -65,6 +77,10 @@ export function PreviewPane(props: PreviewPaneProps) {
     onDownload,
     onCopy,
     copied,
+    canShrink,
+    shrinkBaselineBytes,
+    onShrink,
+    onUndoShrink,
   } = props;
 
   const running = status === 'running' || status === 'loading';
@@ -180,6 +196,17 @@ export function PreviewPane(props: PreviewPaneProps) {
   const largeFile = hasResult && svgBytes >= LARGE_SVG_BYTES;
   const manyPaths = hasResult && pathCount >= MANY_PATHS;
   const showWarning = largeFile || manyPaths;
+  const showInlineShrink =
+    hasResult &&
+    canShrink &&
+    !showWarning &&
+    shrinkBaselineBytes === null &&
+    (svgBytes >= SHRINKABLE_BYTES || pathCount >= SHRINKABLE_PATHS);
+  const showShrinkSummary = hasResult && !running && shrinkBaselineBytes !== null;
+  const shrinkSavedPct =
+    shrinkBaselineBytes && shrinkBaselineBytes > 0
+      ? Math.round(((shrinkBaselineBytes - svgBytes) / shrinkBaselineBytes) * 100)
+      : 0;
 
   const progressLabel =
     status === 'loading' || (status === 'running' && progress < 1 && !hasResult)
@@ -413,7 +440,7 @@ export function PreviewPane(props: PreviewPaneProps) {
         )}
       </div>
 
-      {(imageDims || replaceError || showWarning) && (
+      {(imageDims || replaceError || showWarning || showShrinkSummary || showInlineShrink) && (
         <div className="preview-meta">
           <div className="preview-meta-row">
             {imageDims && (
@@ -421,11 +448,22 @@ export function PreviewPane(props: PreviewPaneProps) {
                 {t('preview.size')} {imageDims.w} × {imageDims.h}px
               </span>
             )}
-            {svgString && <span>SVG {(svgBytes / 1024).toFixed(1)} KB</span>}
+            {svgString && <span>SVG {formatByteSize(svgBytes)}</span>}
             {svgString && pathCount > 0 && (
               <span>
                 {t('preview.paths')} {pathCount.toLocaleString()}
               </span>
+            )}
+            {showInlineShrink && (
+              <button
+                type="button"
+                className="btn-shrink-inline"
+                onClick={onShrink}
+                disabled={running}
+                title={t('preview.shrinkTitle')}
+              >
+                {t('preview.shrink')}
+              </button>
             )}
           </div>
           {replaceError && (
@@ -434,9 +472,65 @@ export function PreviewPane(props: PreviewPaneProps) {
             </p>
           )}
           {showWarning && (
-            <p className="preview-meta-warn" role="status">
-              {largeFile ? t('preview.largeResult') : t('preview.manyPaths')}
-            </p>
+            <div className="preview-meta-warn-bar" role="status">
+              <p className="preview-meta-warn">
+                {largeFile ? t('preview.largeResult') : t('preview.manyPaths')}
+              </p>
+              <div className="preview-meta-actions">
+                {canShrink && (
+                  <button
+                    type="button"
+                    className="btn-shrink-warn"
+                    onClick={onShrink}
+                    disabled={running}
+                    title={t('preview.shrinkTitle')}
+                  >
+                    {shrinkBaselineBytes !== null ? t('preview.shrinkMore') : t('preview.shrink')}
+                  </button>
+                )}
+                {shrinkBaselineBytes !== null && !running && (
+                  <button
+                    type="button"
+                    className="btn-shrink-undo"
+                    onClick={onUndoShrink}
+                  >
+                    {t('preview.shrinkUndo')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {!showWarning && showShrinkSummary && shrinkBaselineBytes !== null && (
+            <div className="preview-meta-saved-bar" role="status">
+              <p className="preview-meta-saved">
+                {shrinkSavedPct > 0
+                  ? t('preview.shrinkSaved')
+                      .replace('{before}', formatByteSize(shrinkBaselineBytes))
+                      .replace('{after}', formatByteSize(svgBytes))
+                      .replace('{percent}', String(shrinkSavedPct))
+                  : `SVG ${formatByteSize(svgBytes)}`}
+              </p>
+              <div className="preview-meta-actions">
+                {canShrink && (svgBytes >= SHRINKABLE_BYTES || pathCount >= SHRINKABLE_PATHS) && (
+                  <button
+                    type="button"
+                    className="btn-shrink-inline"
+                    onClick={onShrink}
+                    disabled={running}
+                    title={t('preview.shrinkTitle')}
+                  >
+                    {t('preview.shrinkMore')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-shrink-undo"
+                  onClick={onUndoShrink}
+                >
+                  {t('preview.shrinkUndo')}
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}

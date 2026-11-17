@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { convertImage, ensureWasm, type VTracerConfig } from '../lib/vtracer';
+import {
+  abortConversion,
+  convertImage,
+  ensureWasm,
+  isCancelledError,
+  type VTracerConfig,
+} from '../lib/vtracer';
 
 export type ConvertStatus = 'idle' | 'loading' | 'running' | 'done' | 'error';
 
@@ -108,6 +114,7 @@ export function useVTracer(): VTracerState {
         canvas,
         svg,
         config,
+        isNewImage: options.trigger === 'image',
         onProgress: (p) => {
           if (seq === seqRef.current) setProgress(p);
         },
@@ -129,7 +136,7 @@ export function useVTracer(): VTracerState {
           });
         })
         .catch((e: unknown) => {
-          if (seq !== seqRef.current) return;
+          if (seq !== seqRef.current || isCancelledError(e)) return;
           setError(e instanceof Error ? e.message : String(e));
           setStatus('error');
         });
@@ -139,6 +146,7 @@ export function useVTracer(): VTracerState {
 
   const cancel = useCallback(() => {
     seqRef.current++;
+    abortConversion();
     // Keep the last good result if we had one; only clear the running state.
     setStatus(hasResultRef.current ? 'done' : 'idle');
     setProgress(0);
@@ -147,6 +155,7 @@ export function useVTracer(): VTracerState {
 
   const clearResult = useCallback(() => {
     seqRef.current++;
+    abortConversion();
     hasResultRef.current = false;
     setSvgString(null);
     setPathCount(0);

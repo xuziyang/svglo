@@ -460,8 +460,8 @@ summary:focus-visible,
 .workspace {
   flex: 1;
   display: grid;
-  /* Narrower controls + smaller gap → more width for the image. */
-  grid-template-columns: 280px minmax(0, 1fr);
+  /* Comfortable controls width while keeping most space for the preview. */
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
   min-height: 0;
@@ -490,7 +490,7 @@ summary:focus-visible,
   border-radius: 4px;
 }
 .panel-section {
-  padding: 18px 18px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border);
 }
 .panel-section:last-child {
@@ -505,21 +505,93 @@ summary:focus-visible,
   color: var(--text-faint);
 }
 
-.preset-heading {
+.preset-heading,
+.section-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 11px;
 }
-.preset-heading h3 {
+.preset-heading h3,
+.section-heading h3 {
   margin-bottom: 4px;
 }
-.preset-guide {
+.section-heading {
+  display: block;
+}
+.preset-guide,
+.section-sub {
   margin: 0;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.45;
+}
+.smart-banner {
+  margin-bottom: 12px;
+  padding: 10px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
+}
+.smart-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+}
+.smart-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.smart-target {
+  font-size: 12.5px;
+  color: var(--text);
+}
+.smart-reason {
+  margin: 0 0 9px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.smart-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.smart-apply {
+  appearance: none;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.smart-apply:hover {
+  filter: brightness(1.07);
+}
+.smart-dismiss {
+  appearance: none;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.smart-dismiss:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 .preset-adjusted {
   flex: none;
@@ -541,7 +613,7 @@ summary:focus-visible,
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px 8px;
+  padding: 8px 8px;
   font-size: 13px;
   color: var(--text);
   cursor: pointer;
@@ -561,14 +633,14 @@ summary:focus-visible,
 .preset-description {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  margin: 12px 0 0;
-  padding: 10px 11px;
+  gap: 2px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 .preset-description strong {
   color: var(--text);
@@ -643,7 +715,7 @@ summary:focus-visible,
 }
 
 .field {
-  margin-bottom: 18px;
+  margin-bottom: 13px;
 }
 .field:last-child {
   margin-bottom: 0;
@@ -652,7 +724,7 @@ summary:focus-visible,
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   gap: 8px;
 }
 .field-label {
@@ -686,6 +758,7 @@ summary:focus-visible,
 }
 .seg-btn {
   flex: 1;
+  min-width: 0;
   appearance: none;
   background: transparent;
   border: none;
@@ -696,6 +769,10 @@ summary:focus-visible,
   cursor: pointer;
   transition: all 0.13s;
   white-space: nowrap;
+}
+.segmented.is-compact .seg-btn {
+  padding: 6px 4px;
+  font-size: 12px;
 }
 .seg-btn:hover {
   color: var(--text);
@@ -1107,12 +1184,53 @@ summary:focus-visible,
 .preview-meta-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 0;
 }
-.preview-meta-row > span:not(:last-child)::after {
+.preview-meta-row > span:not(:last-of-type)::after {
   content: '·';
   margin: 0 10px;
   color: var(--text-faint);
+}
+.btn-shrink-inline,
+.btn-shrink-warn,
+.btn-shrink-undo {
+  appearance: none;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, filter 0.14s;
+}
+.btn-shrink-inline:disabled,
+.btn-shrink-warn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-shrink-inline {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.btn-shrink-inline:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.preview-meta-warn-bar,
+.preview-meta-saved-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 2px;
+}
+.preview-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .preview-meta-error {
   margin: 0;
@@ -1125,9 +1243,45 @@ summary:focus-visible,
   font-weight: 500;
   line-height: 1.45;
 }
+.btn-shrink-warn {
+  padding: 5px 11px;
+  border: 1px solid #d97706;
+  background: #fef3c7;
+  color: #92400e;
+}
+.btn-shrink-warn:hover:not(:disabled) {
+  background: #fde68a;
+}
+.preview-meta-saved {
+  margin: 0;
+  color: #047857;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.btn-shrink-undo {
+  padding: 4px 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.btn-shrink-undo:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
 @media (prefers-color-scheme: dark) {
   .preview-meta-warn {
     color: #fbbf24;
+  }
+  .btn-shrink-warn {
+    border-color: #b45309;
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+  }
+  .btn-shrink-warn:hover:not(:disabled) {
+    background: rgba(245, 158, 11, 0.25);
+  }
+  .preview-meta-saved {
+    color: #34d399;
   }
 }
 
@@ -2348,7 +2502,7 @@ summary:focus-visible,
 /* ---------- Responsive ---------- */
 @media (max-width: 1024px) {
   .workspace {
-    grid-template-columns: 260px minmax(0, 1fr);
+    grid-template-columns: 276px minmax(0, 1fr);
     gap: 14px;
   }
   .app:has(.workspace) .header-inner,

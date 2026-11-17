@@ -1,0 +1,17 @@
+{
+  "name": "vtracer-wasm",
+  "type": "module",
+  "description": "Browser WebAssembly bridge for the visioncortex vtracer vectorization engine.",
+  "version": "1.0.0-alpha.4",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "vtracer_wasm_bg.wasm",
+    "vtracer_wasm.js",
+    "vtracer_wasm.d.ts"
+  ],
+  "main": "vtracer_wasm.js",
+  "types": "vtracer_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

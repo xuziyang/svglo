@@ -13,7 +13,7 @@ TypeScript, and visioncortex VTracer.
 - The converter still requires JavaScript, Canvas, and WebAssembly; “static”
   refers to hosting, not a JavaScript-free application.
 - The VTracer WebAssembly package is vendored in
-  `vendor/vtracer-webapp-pkg/`, so normal installs and builds do not require
+  `vendor/vtracer-wasm-pkg/`, so normal installs and builds do not require
   Rust.
 
 ## Commands
@@ -64,34 +64,34 @@ There is no React Router and no backend API. The UI has two states:
    debounces config-triggered reconversion by 300 ms.
 2. `src/hooks/useVTracer.ts` wraps conversion in React state. Its monotonic
    sequence ID ensures a newer run supersedes any in-flight run.
-3. `src/lib/vtracer.ts` is the only bridge to WebAssembly. It lazily
-   initializes the module, builds converter parameters, and processes
-   `tick()` calls in batches of roughly 25 ms.
+3. `src/lib/vtracer.ts` and `src/lib/vtracer.worker.ts` bridge to WebAssembly
+   via a module Web Worker (`VTracerSession`), caching segmentation and
+   watershed hierarchy across parameter tweaks and syncing the serialized SVG
+   paths back into `vt-svg`.
 4. `src/components/PreviewPane.tsx` keeps the working canvas and SVG mounted.
 
 ### DOM ownership constraint
 
-The working elements must keep the IDs `vt-canvas` and `vt-svg`; VTracer
-receives those IDs in its parameter JSON and looks up the nodes itself.
+The working elements keep the IDs `vt-canvas` and `vt-svg` (used as the pixel
+source and synchronized SVG DOM surface). Do not render React children into
+`vt-svg`, and do not key or remount the canvas or SVG when settings change.
 
-WebAssembly owns the child paths inside `vt-svg`. Do not render React children
-into that SVG, and do not key or remount the canvas or SVG when settings
-change.
+### Parameter mapping
 
-### Parameter transforms
-
-`buildParams()` in `src/lib/vtracer.ts` mirrors the upstream VTracer web app.
-Do not pass all UI values through unchanged:
-
-| UI field | Value sent to WebAssembly |
-|---|---|
-| `filter_speckle` | squared to produce an area threshold |
-| `color_precision` | converted to loss with `8 - significantBits` |
-| `corner_threshold` | converted from degrees to radians |
-| `splice_threshold` | converted from degrees to radians |
+`toWorkerOptions()` in `src/lib/vtracer.ts` passes UI values in `vtracer` 1.0
+native units (`filter_speckle` side length, `color_precision` 1..8 significant
+bits, `corner_threshold` / `splice_threshold` in degrees). `vtracer::Config`
+performs internal unit conversions (squaring speckle area, `8 - precision`,
+degree-to-radian). When `max_colors` or `simplify` is `0`, it is omitted so
+the corresponding stage stays disabled.
 
 Presets in `src/lib/presets.ts` contain IDs and converter configs. Their names
 and descriptions come from the typed English catalog under `src/i18n/`.
+
+`DEFAULT_CONFIG` mirrors the visioncortex.org/vtracer demo defaults so the same
+image traces the same way in both tools with no parameter changes
+(`simplify: 0.5`, `binary_adaptive_window: 64`). Keep them aligned when the
+upstream demo's defaults change.
 
 ## Localized content and SEO
 
@@ -173,34 +173,31 @@ configuration because the value is not used by browser code.
 
 ## Vite and WebAssembly constraints
 
-- Keep `optimizeDeps.exclude: ['vtracer-webapp']`; it allows the WASM `?url`
+- Keep `optimizeDeps.exclude: ['vtracer-wasm']`; it allows the WASM `?url`
   asset import to resolve correctly.
+- Keep `worker.format: 'es'` in `vite.config.ts` so the module Web Worker
+  bundles cleanly with code-split/WASM imports.
 - Keep the production target at `es2020` unless browser support requirements
   are intentionally changed.
 - The vendored WASM package is referenced through the local
-  `file:vendor/vtracer-webapp-pkg` dependency.
+  `file:vendor/vtracer-wasm-pkg` dependency.
 - Do not add server-side image processing or an upload endpoint unless the
   product architecture is explicitly changed.
 
 ## Updating the vendored WASM package
 
-This repository does not contain the Rust source checkout. Updating the
-vendored package requires a separate checkout of upstream VTracer and
-`wasm-pack`:
+The browser WASM bridge crate lives in `wasm/` and depends on upstream
+`vtracer` (`crates/vtracer`). Rebuilding the vendored package requires Rust
+with `wasm32-unknown-unknown` and `wasm-pack`:
 
 ```sh
-SVGLO_REPO=/absolute/path/to/svglo
-VTRACER_REPO=/absolute/path/to/vtracer
-
-cd "$VTRACER_REPO/webapp"
-wasm-pack build --target web --release
-cp -R pkg/. "$SVGLO_REPO/vendor/vtracer-webapp-pkg/"
+wasm-pack build wasm --target web --release --out-dir vendor/vtracer-wasm-pkg
+rm -f vendor/vtracer-wasm-pkg/.gitignore
 ```
 
-After copying the package, run:
+After updating the package, run:
 
 ```sh
-cd "$SVGLO_REPO"
 npm install
 npm run typecheck
 npm run build
