@@ -16,6 +16,12 @@ async function waitForIdlePreview(page, delayMs) {
   );
 }
 
+async function getPreviewPathCount(page) {
+  return page.evaluate(
+    () => Number(document.querySelector('.preview')?.getAttribute('data-path-count') ?? 0),
+  );
+}
+
 const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--strictPort'], {
   cwd: process.cwd(),
   stdio: 'ignore',
@@ -106,9 +112,7 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   await page.getByRole('button', { name: 'Cutout', exact: true }).click();
   await page.getByRole('button', { name: 'Compact', exact: true }).click();
   await waitForIdlePreview(page, 350);
-  const watershedCutoutPaths = await page.evaluate(
-    () => document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
-  );
+  const watershedCutoutPaths = await getPreviewPathCount(page);
 
   await page.getByRole('button', { name: 'Poster', exact: true }).click();
   const posterColor16Active = await page
@@ -188,23 +192,21 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
     smartTarget: document.querySelector('.smart-target')?.textContent?.trim(),
     hasShrinkBtn:
       document.querySelector('.btn-shrink-inline, .btn-shrink-warn') !== null,
-    pathsBefore: document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
+    pathsBefore: Number(document.querySelector('.preview')?.getAttribute('data-path-count') ?? 0),
   }));
 
   await page.locator('.btn-shrink-inline, .btn-shrink-warn').first().click();
   await waitForIdlePreview(page, 450);
 
   const afterShrink = await page.evaluate(() => ({
-    pathsAfter: document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
+    pathsAfter: Number(document.querySelector('.preview')?.getAttribute('data-path-count') ?? 0),
     hasSavedText: document.querySelector('.preview-meta-saved')?.textContent?.trim() ?? null,
     hasUndoBtn: document.querySelector('.btn-shrink-undo') !== null,
   }));
 
   await page.locator('.btn-shrink-undo').click();
   await waitForIdlePreview(page, 450);
-  const pathsAfterUndo = await page.evaluate(
-    () => document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
-  );
+  const pathsAfterUndo = await getPreviewPathCount(page);
 
   await page.locator('.smart-apply').click();
   await waitForIdlePreview(page, 450);
@@ -269,21 +271,75 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
     && !afterSmartApply.hasSmartBanner
     && afterSmartApply.selectedPreset === 'Photo';
 
-  const result = await page.evaluate(() => {
-    const svg = document.getElementById('vt-svg');
+  const result = await page.evaluate(async () => {
+    const preview = document.querySelector('.preview');
+    const vectorImg = document.querySelector('img.pane-vector');
+    let hasViewBox = null;
+    let outerSnippet = null;
+    if (vectorImg?.src && preview?.getAttribute('data-preview-mode') === 'vector') {
+      const svgText = await (await fetch(vectorImg.src)).text();
+      const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+      hasViewBox = doc.documentElement.getAttribute('viewBox');
+      outerSnippet = svgText.slice(0, 240);
+    }
     return {
-      pathCount: svg ? svg.querySelectorAll('path').length : 0,
-      hasViewBox: svg ? svg.getAttribute('viewBox') : null,
-      outerSnippet: svg ? svg.outerHTML.slice(0, 240) : null,
+      pathCount: Number(preview?.getAttribute('data-path-count') ?? 0),
+      previewMode: preview?.getAttribute('data-preview-mode') ?? null,
+      hasViewBox,
+      outerSnippet,
       meta: document.querySelector('.preview-meta')?.textContent?.trim() ?? null,
       documentLang: document.documentElement.lang,
       hasLanguageSwitch: document.querySelector('.lang-switch') !== null,
     };
   });
 
+  // Verify a large >2.5MP image auto-scales for smooth tracing without freezing.
+  const largeImageBytes = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 2400;
+    c.height = 1600;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#4f46e5';
+    ctx.fillRect(300, 200, 800, 700);
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(1650, 850, 420, 0, Math.PI * 2);
+    ctx.fill();
+    const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+
+  await page.locator('.preview input[type="file"]').setInputFiles({
+    name: 'large-sample.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(largeImageBytes),
+  });
+  await waitForIdlePreview(page, 450);
+
+  const largeImageCheck = await page.evaluate(async () => {
+    const preview = document.querySelector('.preview');
+    const vectorImg = document.querySelector('img.pane-vector');
+    const svgText = vectorImg?.src ? await (await fetch(vectorImg.src)).text() : '';
+    const doc = svgText ? new DOMParser().parseFromString(svgText, 'image/svg+xml') : null;
+    return {
+      pathCount: Number(preview?.getAttribute('data-path-count') ?? 0),
+      hasScaledNote: document.querySelector('.preview-meta-scaled') !== null,
+      svgWidth: doc?.documentElement.getAttribute('width') ?? null,
+      svgHeight: doc?.documentElement.getAttribute('height') ?? null,
+      svgViewBox: doc?.documentElement.getAttribute('viewBox') ?? null,
+    };
+  });
+
   const ok =
     result.pathCount > 10
     && controlsOk
+    && largeImageCheck.pathCount > 0
+    && largeImageCheck.hasScaledNote
+    && largeImageCheck.svgWidth === '2400'
+    && largeImageCheck.svgHeight === '1600'
+    && !!largeImageCheck.svgViewBox
     && result.documentLang === 'en'
     && result.hasLanguageSwitch
     && errors.length === 0;
@@ -325,6 +381,11 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   const chineseTools = [];
   for (const tool of ['svg-to-jpg', 'svg-to-png']) {
     await page.goto(`http://localhost:${PORT}/zh-cn/${tool}/`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.example-link').click();
+    await page.waitForSelector('button.download-jpg:not([disabled])', { timeout: 15000 });
+    await page.locator(`#${tool === 'svg-to-jpg' ? 'jpg' : 'png'}-width`).fill('2400');
+    await page.waitForTimeout(300);
+    await page.waitForSelector('button.download-jpg:not([disabled])', { timeout: 15000 });
     chineseTools.push(await page.evaluate(() => ({
       documentLang: document.documentElement.lang,
       title: document.title,
@@ -334,6 +395,7 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
         .find((link) => link.getAttribute('lang') === 'en')
         ?.getAttribute('href') ?? null,
       canonical: document.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null,
+      downloadText: document.querySelector('button.download-jpg')?.textContent?.trim() ?? null,
     })));
   }
   const chineseToolsOk =
@@ -342,15 +404,18 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
     && chineseTools[0]?.currentLanguage === '简体中文'
     && chineseTools[0]?.englishHref === '/svg-to-jpg/'
     && chineseTools[0]?.canonical?.endsWith('/zh-cn/svg-to-jpg/')
+    && chineseTools[0]?.downloadText?.includes('下载 JPG')
     && chineseTools[1]?.documentLang === 'zh-CN'
     && chineseTools[1]?.heading?.includes('SVG 转 PNG 转换器')
     && chineseTools[1]?.currentLanguage === '简体中文'
     && chineseTools[1]?.englishHref === '/svg-to-png/'
-    && chineseTools[1]?.canonical?.endsWith('/zh-cn/svg-to-png/');
+    && chineseTools[1]?.canonical?.endsWith('/zh-cn/svg-to-png/')
+    && chineseTools[1]?.downloadText?.includes('下载 PNG');
 
   console.log(JSON.stringify({
-    ok: ok && chineseOk && chineseToolsOk,
+    ok: ok && chineseOk && chineseToolsOk && errors.length === 0,
     english: result,
+    largeImageCheck,
     controls: {
       ok: controlsOk,
       initial: initialControls,

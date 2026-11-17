@@ -4,6 +4,7 @@ import {
   convertImage,
   ensureWasm,
   isCancelledError,
+  type AnalyzedImageInfo,
   type VTracerConfig,
 } from '../lib/vtracer';
 
@@ -17,10 +18,16 @@ export interface ConvertResult {
   pathCount: number;
   durationMs: number;
   trigger: ConvertTrigger;
+  sourceWidth: number;
+  sourceHeight: number;
+  tracedWidth: number;
+  tracedHeight: number;
 }
 
 export interface ConvertOptions {
   trigger: ConvertTrigger;
+  isSegmentation?: boolean;
+  onAnalyzed?: (info: AnalyzedImageInfo) => void;
   onDone?: (info: ConvertResult) => void;
 }
 
@@ -29,15 +36,11 @@ export interface VTracerState {
   progress: number;
   svgString: string | null;
   pathCount: number;
+  tracedDims: { w: number; h: number } | null;
   error: string | null;
   /** True once the wasm module has finished loading at least once. */
   engineReady: boolean;
-  convert: (
-    canvas: HTMLCanvasElement,
-    svg: SVGSVGElement,
-    config: VTracerConfig,
-    options: ConvertOptions,
-  ) => void;
+  convert: (file: Blob, config: VTracerConfig, options: ConvertOptions) => void;
   /** Abort an in-flight run but keep the last good result. */
   cancel: () => void;
   /** Abort and clear result state (used when leaving the workspace). */
@@ -45,12 +48,6 @@ export interface VTracerState {
   /** Clear the displayed result without tearing down the engine (e.g. new image). */
   clearResult: () => void;
   preload: () => void;
-}
-
-function countPaths(svgMarkup: string): number {
-  // Count opening <path tags in the serialized document — cheap and good enough for UX.
-  const matches = svgMarkup.match(/<path\b/gi);
-  return matches?.length ?? 0;
 }
 
 /**
@@ -65,11 +62,14 @@ export function useVTracer(): VTracerState {
   const [progress, setProgress] = useState(0);
   const [svgString, setSvgString] = useState<string | null>(null);
   const [pathCount, setPathCount] = useState(0);
+  const [tracedDims, setTracedDims] = useState<{ w: number; h: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [engineReady, setEngineReady] = useState(false);
 
-  // seqRef: only the latest convert call is allowed to commit state.
+  // seqRef: only the latest convert call is allowed to commit result state.
+  // imageSeqRef: identifies the active image so analysis callbacks survive config tweaks.
   const seqRef = useRef(0);
+  const imageSeqRef = useRef(0);
   const preloadStarted = useRef(false);
   const hasResultRef = useRef(false);
 
@@ -96,43 +96,50 @@ export function useVTracer(): VTracerState {
   }, [preload]);
 
   const convert = useCallback(
-    (
-      canvas: HTMLCanvasElement,
-      svg: SVGSVGElement,
-      config: VTracerConfig,
-      options: ConvertOptions,
-    ) => {
+    (file: Blob, config: VTracerConfig, options: ConvertOptions) => {
       const seq = ++seqRef.current;
+      if (options.trigger === 'image') {
+        imageSeqRef.current += 1;
+      }
+      const imageSeq = imageSeqRef.current;
       const startedAt = Date.now();
+
       setStatus('running');
       setProgress(0);
       setError(null);
-      // Intentionally keep the previous svgString/pathCount until the new run
-      // finishes so the preview can stay stable during parameter tweaks.
 
       convertImage({
-        canvas,
-        svg,
+        file,
         config,
         isNewImage: options.trigger === 'image',
+        isSegmentation: options.isSegmentation ?? options.trigger === 'image',
         onProgress: (p) => {
           if (seq === seqRef.current) setProgress(p);
+        },
+        onAnalyzed: (info) => {
+          if (imageSeq !== imageSeqRef.current) return;
+          setTracedDims({ w: info.tracedWidth, h: info.tracedHeight });
+          options.onAnalyzed?.(info);
         },
         shouldStop: () => seq !== seqRef.current,
       })
         .then((result) => {
           if (seq !== seqRef.current) return;
-          const count = countPaths(result);
           hasResultRef.current = true;
-          setSvgString(result);
-          setPathCount(count);
+          setSvgString(result.svg);
+          setPathCount(result.pathCount);
+          setTracedDims({ w: result.tracedWidth, h: result.tracedHeight });
           setProgress(100);
           setStatus('done');
           setEngineReady(true);
           options.onDone?.({
-            pathCount: count,
+            pathCount: result.pathCount,
             durationMs: Date.now() - startedAt,
             trigger: options.trigger,
+            sourceWidth: result.sourceWidth,
+            sourceHeight: result.sourceHeight,
+            tracedWidth: result.tracedWidth,
+            tracedHeight: result.tracedHeight,
           });
         })
         .catch((e: unknown) => {
@@ -147,7 +154,6 @@ export function useVTracer(): VTracerState {
   const cancel = useCallback(() => {
     seqRef.current++;
     abortConversion();
-    // Keep the last good result if we had one; only clear the running state.
     setStatus(hasResultRef.current ? 'done' : 'idle');
     setProgress(0);
     setError(null);
@@ -155,10 +161,12 @@ export function useVTracer(): VTracerState {
 
   const clearResult = useCallback(() => {
     seqRef.current++;
+    imageSeqRef.current++;
     abortConversion();
     hasResultRef.current = false;
     setSvgString(null);
     setPathCount(0);
+    setTracedDims(null);
     setProgress(0);
     setError(null);
     setStatus(engineReady ? 'idle' : 'loading');
@@ -173,6 +181,7 @@ export function useVTracer(): VTracerState {
     progress,
     svgString,
     pathCount,
+    tracedDims,
     error,
     engineReady,
     convert,

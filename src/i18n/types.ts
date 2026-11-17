@@ -156,7 +156,10 @@ export interface Messages {
     chooseAnother: string;
     empty: string;
     size: string;
+    tracedAt: string;
     paths: string;
+    heavyTitle: string;
+    heavyBody: string;
     largeResult: string;
     manyPaths: string;
     shrink: string;

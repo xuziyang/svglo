@@ -47,9 +47,9 @@ Static host
   └─ English and Simplified Chinese HTML + JS + CSS + WASM
        └─ browser
             ├─ select, drop, or paste a local raster image
-            ├─ decode it into a hidden canvas
-            ├─ VTracer writes paths into the working SVG
-            └─ serialize the SVG for download or clipboard copy
+            ├─ decode, downscale (>2.5 MP), and trace inside a Web Worker
+            ├─ preview the generated SVG (vector, baked bitmap, or deferred for extreme path counts)
+            └─ download or copy the serialized SVG directly
 ```
 
 There is no React Router and no backend API. The UI has two states:
@@ -59,22 +59,24 @@ There is no React Router and no backend API. The UI has two states:
 
 ### Conversion pipeline
 
-1. `src/App.tsx` owns the image object URL, dimensions, converter config, and
-   preview state. It paints a newly selected image onto the canvas and
-   debounces config-triggered reconversion by 300 ms.
+1. `src/App.tsx` owns the image file reference, object URL, dimensions, converter
+   config, and preview state, debouncing config-triggered reconversion (`280 ms`
+   for segmentation changes, `120 ms` for curve/palette/output changes).
 2. `src/hooks/useVTracer.ts` wraps conversion in React state. Its monotonic
    sequence ID ensures a newer run supersedes any in-flight run.
-3. `src/lib/vtracer.ts` and `src/lib/vtracer.worker.ts` bridge to WebAssembly
-   via a module Web Worker (`VTracerSession`), caching segmentation and
-   watershed hierarchy across parameter tweaks and syncing the serialized SVG
-   paths back into `vt-svg`.
-4. `src/components/PreviewPane.tsx` keeps the working canvas and SVG mounted.
-
-### DOM ownership constraint
-
-The working elements keep the IDs `vt-canvas` and `vt-svg` (used as the pixel
-source and synchronized SVG DOM surface). Do not render React children into
-`vt-svg`, and do not key or remount the canvas or SVG when settings change.
+3. `src/lib/vtracer.ts` and `src/lib/vtracer.worker.ts` decode the image off the
+   main thread (`createImageBitmap` + `OffscreenCanvas`, capping tracing input at
+   `2.5 MP` while preserving source dimensions on the root `<svg>`), run preset
+   heuristics, bridge to WebAssembly via `VTracerSession`, count `<path` tags in
+   the worker, and coalesce non-segmentation parameter tweaks so the cached
+   segmentation survives rapid edits.
+4. `src/components/PreviewPane.tsx` renders vector blobs directly for lightweight
+   outputs, bakes dense SVGs once to a capped PNG preview, and defers inline
+   preview on extreme path/byte counts so the main thread never stalls.
+5. `src/components/SvgToPngPage.tsx`, `src/components/SvgToJpgPage.tsx`,
+   `src/lib/svgRaster.ts`, and `src/lib/raster.worker.ts` debounce width/color
+   changes, cap live preview canvases to `1600px`, and compress PNG/JPEG blobs
+   off the main thread via `OffscreenCanvas` when supported.
 
 ### Parameter mapping
 

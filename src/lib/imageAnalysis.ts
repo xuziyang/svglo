@@ -15,11 +15,11 @@ export interface SmartRecommendation {
   patch?: Partial<VTracerConfig>;
 }
 
-const MAX_SAMPLE_EDGE = 128;
+export const SMART_SAMPLE_MAX_EDGE = 128;
 
 /**
- * Sample pixels on the already-decoded canvas to suggest the best-fitting
- * preset without uploading or blocking the main thread.
+ * Sample pixels on an already-decoded canvas (max 128px edge) to suggest the
+ * best-fitting preset without blocking the main thread.
  */
 export function analyzeImageForPreset(
   canvas: HTMLCanvasElement,
@@ -27,7 +27,7 @@ export function analyzeImageForPreset(
   const { width, height } = canvas;
   if (width < 2 || height < 2) return null;
 
-  const scale = Math.min(1, MAX_SAMPLE_EDGE / Math.max(width, height));
+  const scale = Math.min(1, SMART_SAMPLE_MAX_EDGE / Math.max(width, height));
   const sw = Math.max(2, Math.round(width * scale));
   const sh = Math.max(2, Math.round(height * scale));
 
@@ -46,6 +46,22 @@ export function analyzeImageForPreset(
     sctx.drawImage(canvas, 0, 0, sw, sh);
     data = sctx.getImageData(0, 0, sw, sh).data;
   }
+
+  return analyzePixelsForPreset(data, sw, sh, width, height);
+}
+
+/**
+ * Pure pixel-buffer preset heuristic shared between the Web Worker and main-thread
+ * fallback. `data` holds RGBA bytes for a `sw x sh` sample of a `width x height` image.
+ */
+export function analyzePixelsForPreset(
+  data: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  width: number,
+  height: number,
+): SmartRecommendation | null {
+  if (sw < 2 || sh < 2 || width < 2 || height < 2) return null;
 
   let visibleCount = 0;
   let semiTransparentCount = 0;

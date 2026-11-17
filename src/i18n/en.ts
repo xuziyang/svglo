@@ -167,7 +167,11 @@ export const en: Messages = {
     chooseAnother: 'Choose another',
     empty: 'Upload an image to see the comparison preview here.',
     size: 'Size',
+    tracedAt: 'Traced at {width} × {height}px for speed',
     paths: 'Paths',
+    heavyTitle: 'SVG ready — live preview paused',
+    heavyBody:
+      'This vector ({size}, {paths} paths) is too dense to preview smoothly inline. Download it now, or shrink it to simplify the paths.',
     largeResult: 'Large SVG file — shrink automatically to cut size while keeping shapes clean.',
     manyPaths: 'Many vector paths — shrink automatically for faster editing and smaller output.',
     shrink: 'Shrink SVG',

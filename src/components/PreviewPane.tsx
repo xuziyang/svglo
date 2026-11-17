@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import type { ConvertStatus } from '../hooks/useVTracer';
@@ -16,15 +15,27 @@ import {
   imageFromPasteEvent,
   validateImageFile,
 } from '../lib/imageInput';
+import { computePreviewDimensions, renderSvgExportBlob } from '../lib/svgRaster';
 import { Segmented } from './Segmented';
 
 export type PreviewView = 'before' | 'after' | 'compare';
+export type PreviewMode = 'none' | 'vector' | 'bitmap' | 'deferred';
 
 /** Soft thresholds for result-size warnings and inline shrink controls (UX only). */
 const LARGE_SVG_BYTES = 300 * 1024;
 const MANY_PATHS = 1500;
 const SHRINKABLE_BYTES = 25 * 1024;
 const SHRINKABLE_PATHS = 100;
+
+/**
+ * Dense SVGs are baked once to a capped preview PNG so zoom/pan/compare stay 60fps.
+ * Extreme SVGs skip inline browser rasterization altogether to avoid freezing the tab.
+ */
+const BITMAP_PREVIEW_BYTES = 400 * 1024;
+const BITMAP_PREVIEW_PATHS = 4_000;
+const DEFERRED_PREVIEW_BYTES = 6 * 1024 * 1024;
+const DEFERRED_PREVIEW_PATHS = 30_000;
+const MAX_VECTOR_BITMAP_EDGE = 1600;
 
 function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -35,8 +46,7 @@ function formatByteSize(bytes: number): string {
 interface PreviewPaneProps {
   imageSrc: string | null;
   imageDims: { w: number; h: number } | null;
-  canvasRef: RefObject<HTMLCanvasElement>;
-  svgRef: RefObject<SVGSVGElement>;
+  tracedDims: { w: number; h: number } | null;
   view: PreviewView;
   onViewChange: (view: PreviewView) => void;
   status: ConvertStatus;
@@ -47,7 +57,7 @@ interface PreviewPaneProps {
   onRetry: () => void;
   onReset: () => void;
   onCancel: () => void;
-  onReplaceImage: (file: File) => void;
+  onReplaceImage: (file: File, dims?: { w: number; h: number }) => void;
   onDownload: () => void;
   onCopy: () => void;
   copied: boolean;
@@ -61,8 +71,7 @@ export function PreviewPane(props: PreviewPaneProps) {
   const {
     imageSrc,
     imageDims,
-    canvasRef,
-    svgRef,
+    tracedDims,
     view,
     onViewChange,
     status,
@@ -89,20 +98,87 @@ export function PreviewPane(props: PreviewPaneProps) {
   const blockingProgress = running && !hasResult;
   const inlineProgress = running && hasResult;
 
-  const viewBox = imageDims ? `0 0 ${imageDims.w} ${imageDims.h}` : undefined;
-  const vectorPreview = useMemo(() => {
-    if (!svgString) return null;
-    const blob = new Blob([svgString], { type: 'image/svg+xml' });
-    return { url: URL.createObjectURL(blob), bytes: blob.size };
-  }, [svgString]);
-  const vectorUrl = vectorPreview?.url ?? null;
-  const svgBytes = vectorPreview?.bytes ?? 0;
+  const svgBlob = useMemo(
+    () => (svgString ? new Blob([svgString], { type: 'image/svg+xml' }) : null),
+    [svgString],
+  );
+  const svgBytes = svgBlob?.size ?? 0;
+
+  const previewMode: PreviewMode = useMemo(() => {
+    if (!svgString) return 'none';
+    if (svgBytes > DEFERRED_PREVIEW_BYTES || pathCount > DEFERRED_PREVIEW_PATHS) {
+      return 'deferred';
+    }
+    if (svgBytes >= BITMAP_PREVIEW_BYTES || pathCount >= BITMAP_PREVIEW_PATHS) {
+      return 'bitmap';
+    }
+    return 'vector';
+  }, [svgString, svgBytes, pathCount]);
+
+  const directVectorUrl = useMemo(() => {
+    if (!svgBlob || previewMode !== 'vector') return null;
+    return URL.createObjectURL(svgBlob);
+  }, [svgBlob, previewMode]);
 
   useEffect(() => {
     return () => {
-      if (vectorPreview) URL.revokeObjectURL(vectorPreview.url);
+      if (directVectorUrl) URL.revokeObjectURL(directVectorUrl);
     };
-  }, [vectorPreview]);
+  }, [directVectorUrl]);
+
+  const [bitmapPreviewUrl, setBitmapPreviewUrl] = useState<string | null>(null);
+  const bitmapUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (previewMode !== 'bitmap' || !svgString) {
+      if (bitmapUrlRef.current) {
+        URL.revokeObjectURL(bitmapUrlRef.current);
+        bitmapUrlRef.current = null;
+      }
+      setBitmapPreviewUrl(null);
+      return;
+    }
+
+    const refDims = imageDims ?? tracedDims ?? { w: MAX_VECTOR_BITMAP_EDGE, h: MAX_VECTOR_BITMAP_EDGE };
+    const { width, height } = computePreviewDimensions(
+      refDims.w,
+      refDims.h,
+      MAX_VECTOR_BITMAP_EDGE,
+    );
+
+    let cancelled = false;
+    void renderSvgExportBlob(svgString, width, height, null, 'image/png')
+      .then((blob) => {
+        if (cancelled) return;
+        const nextUrl = URL.createObjectURL(blob);
+        if (bitmapUrlRef.current) URL.revokeObjectURL(bitmapUrlRef.current);
+        bitmapUrlRef.current = nextUrl;
+        setBitmapPreviewUrl(nextUrl);
+      })
+      .catch(() => {
+        // Leave prior preview intact or fall back cleanly.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewMode, svgString, imageDims, tracedDims]);
+
+  useEffect(() => {
+    return () => {
+      if (bitmapUrlRef.current) {
+        URL.revokeObjectURL(bitmapUrlRef.current);
+        bitmapUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const vectorUrl =
+    previewMode === 'vector'
+      ? directVectorUrl
+      : previewMode === 'bitmap'
+        ? bitmapPreviewUrl
+        : null;
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -174,7 +250,7 @@ export function PreviewPane(props: PreviewPaneProps) {
         return;
       }
       setReplaceError(null);
-      onReplaceImage(file);
+      onReplaceImage(file, { w: result.width, h: result.height });
     },
     [onReplaceImage],
   );
@@ -205,14 +281,73 @@ export function PreviewPane(props: PreviewPaneProps) {
     shrinkBaselineBytes && shrinkBaselineBytes > 0
       ? Math.round(((shrinkBaselineBytes - svgBytes) / shrinkBaselineBytes) * 100)
       : 0;
+  const isTraceScaled =
+    !!imageDims &&
+    !!tracedDims &&
+    (tracedDims.w !== imageDims.w || tracedDims.h !== imageDims.h);
 
   const progressLabel =
     status === 'loading' || (status === 'running' && progress < 1 && !hasResult)
       ? t('preview.loadingEngine')
       : `${t('preview.vectorizing')} ${Math.round(progress)}%`;
 
+  const heavyCard = (
+    <div className="preview-heavy-card" role="status">
+      <strong>{t('preview.heavyTitle')}</strong>
+      <p>
+        {t('preview.heavyBody')
+          .replace('{size}', formatByteSize(svgBytes))
+          .replace('{paths}', pathCount.toLocaleString())}
+      </p>
+      <div className="error-actions">
+        {canShrink && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onShrink}
+            disabled={running}
+          >
+            {shrinkBaselineBytes !== null ? t('preview.shrinkMore') : t('preview.shrink')}
+          </button>
+        )}
+        <button type="button" className="btn btn-primary" onClick={onDownload}>
+          {t('preview.download')}
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderVectorPaneContent = () => {
+    if (previewMode === 'deferred') return heavyCard;
+    if (vectorUrl) {
+      return (
+        <img
+          src={vectorUrl}
+          alt={t('preview.vectorAlt')}
+          className="pane-img pane-vector"
+          draggable={false}
+        />
+      );
+    }
+    if (imageSrc) {
+      return (
+        <img
+          src={imageSrc}
+          alt={t('preview.originalAlt')}
+          className="pane-img pane-pending"
+          draggable={false}
+        />
+      );
+    }
+    return null;
+  };
+
   return (
-    <section className="preview">
+    <section
+      className="preview"
+      data-path-count={pathCount}
+      data-preview-mode={previewMode}
+    >
       <div className="preview-toolbar">
         <Segmented
           value={view}
@@ -301,19 +436,6 @@ export function PreviewPane(props: PreviewPaneProps) {
           void acceptReplace(e.dataTransfer.files);
         }}
       >
-        {/* Working canvas + svg: wasm owns these. Always mounted, visually hidden. */}
-        <canvas ref={canvasRef} id="vt-canvas" className="vt-work" aria-hidden />
-        <svg
-          ref={svgRef}
-          id="vt-svg"
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox={viewBox}
-          width={imageDims?.w}
-          height={imageDims?.h}
-          className="vt-work"
-          aria-hidden
-        />
-
         <div
           className="preview-viewport"
           style={{
@@ -327,23 +449,7 @@ export function PreviewPane(props: PreviewPaneProps) {
           )}
 
           {view === 'after' && (
-            <div className="pane pane-after">
-              {vectorUrl ? (
-                <img
-                  src={vectorUrl}
-                  alt={t('preview.vectorAlt')}
-                  className="pane-img pane-vector"
-                  draggable={false}
-                />
-              ) : imageSrc ? (
-                <img
-                  src={imageSrc}
-                  alt={t('preview.originalAlt')}
-                  className="pane-img pane-pending"
-                  draggable={false}
-                />
-              ) : null}
-            </div>
+            <div className="pane pane-after">{renderVectorPaneContent()}</div>
           )}
 
           {view === 'compare' && imageSrc && (
@@ -358,21 +464,7 @@ export function PreviewPane(props: PreviewPaneProps) {
                 <figcaption>{t('preview.original')}</figcaption>
               </figure>
               <figure className="compare-pane">
-                {vectorUrl ? (
-                  <img
-                    src={vectorUrl}
-                    alt={t('preview.vectorAlt')}
-                    className="pane-img pane-vector"
-                    draggable={false}
-                  />
-                ) : (
-                  <img
-                    src={imageSrc}
-                    alt={t('preview.originalAlt')}
-                    className="pane-img pane-pending"
-                    draggable={false}
-                  />
-                )}
+                {renderVectorPaneContent()}
                 <figcaption>{t('preview.vector')}</figcaption>
               </figure>
             </div>
@@ -444,6 +536,13 @@ export function PreviewPane(props: PreviewPaneProps) {
             {imageDims && (
               <span>
                 {t('preview.size')} {imageDims.w} × {imageDims.h}px
+              </span>
+            )}
+            {isTraceScaled && tracedDims && (
+              <span className="preview-meta-scaled">
+                {t('preview.tracedAt')
+                  .replace('{width}', String(tracedDims.w))
+                  .replace('{height}', String(tracedDims.h))}
               </span>
             )}
             {svgString && <span>SVG {formatByteSize(svgBytes)}</span>}

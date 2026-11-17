@@ -167,7 +167,11 @@ export const zhCN: Messages = {
     chooseAnother: '选择其他图片',
     empty: '上传图片后可在此查看对比预览。',
     size: '尺寸',
+    tracedAt: '已按 {width} × {height}px 采样矢量化以保持流畅',
     paths: '路径',
+    heavyTitle: 'SVG 已生成 — 已暂停在线矢量预览',
+    heavyBody:
+      '当前矢量图包含 {paths} 条路径（{size}），直接渲染容易造成浏览器卡顿。你可以直接下载，或点击一键瘦身精简路径。',
     largeResult: '生成的 SVG 文件较大，可点击一键瘦身自动减色并精简路径。',
     manyPaths: '生成的矢量路径较多，可点击一键瘦身减少碎片路径以便编辑。',
     shrink: '一键瘦身',

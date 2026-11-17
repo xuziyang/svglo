@@ -8,7 +8,7 @@ import { PreviewPane, type PreviewView } from './components/PreviewPane';
 import { useVTracer, type ConvertResult } from './hooks/useVTracer';
 import { t } from './i18n';
 import { trackEvent } from './lib/analytics';
-import { analyzeImageForPreset, type SmartRecommendation } from './lib/imageAnalysis';
+import type { SmartRecommendation } from './lib/imageAnalysis';
 import {
   buildShrinkPatch,
   CONFIG_KEYS,
@@ -18,25 +18,35 @@ import {
   type Preset,
   type PresetId,
 } from './lib/presets';
-import type { VTracerConfig } from './lib/vtracer';
+import { triggerBlobDownload } from './lib/svgRaster';
+import type { AnalyzedImageInfo, VTracerConfig } from './lib/vtracer';
 
 /** Every way a file can reach the workspace; reported with `image_uploaded`. */
 type UploadSource = ImageSource | 'example' | 'replace';
 
 export default function App() {
-  const { status, progress, svgString, pathCount, error, convert, cancel, reset, clearResult } =
-    useVTracer();
+  const {
+    status,
+    progress,
+    svgString,
+    pathCount,
+    tracedDims,
+    error,
+    convert,
+    cancel,
+    reset,
+    clearResult,
+  } = useVTracer();
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
-  // These refs mirror state so the image-load and conversion effects can read
-  // the latest values without re-subscribing on every change: config determines
-  // what a new image converts with, preset identifies the result in analytics.
+  // These refs mirror state so conversion and retry callbacks read the latest
+  // values without re-subscribing on every change.
   const configRef = useRef<VTracerConfig>(DEFAULT_CONFIG);
   const prevDispatchedConfigRef = useRef<VTracerConfig>(DEFAULT_CONFIG);
   const presetRef = useRef<PresetId>('default');
+  const imageFileRef = useRef<File | null>(null);
   const hasImageRef = useRef(false);
   const urlRef = useRef<string | null>(null);
+  const configTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Whether the current image has already produced a successful conversion.
   // Parameter tweaks re-convert many times per image, so only the first success
   // is a `conversion_completed`; later runs are reported as adjustments.
@@ -59,109 +69,118 @@ export default function App() {
     presetRef.current = selectedPresetId;
   }, [config, selectedPresetId]);
 
+  useEffect(() => {
+    return () => {
+      if (urlRef.current) {
+        URL.revokeObjectURL(urlRef.current);
+      }
+      if (configTimerRef.current) {
+        clearTimeout(configTimerRef.current);
+      }
+    };
+  }, []);
+
   // Report a finished conversion. A new image counts once: its first success is
   // `conversion_completed` and the re-runs caused by parameter tweaks are
   // `conversion_adjusted`. Both are sent separately so the key event stays
   // one-per-image; `trigger` still distinguishes retries from first runs.
-  const reportConversion = useCallback(
-    (info: ConvertResult) => {
-      const eventName = conversionReportedRef.current ? 'conversion_adjusted' : 'conversion_completed';
-      conversionReportedRef.current = true;
-      trackEvent(eventName, {
-        path_count: info.pathCount,
-        duration_ms: info.durationMs,
-        preset: presetRef.current,
-        trigger: info.trigger,
-      });
-    },
-    [],
-  );
+  const reportConversion = useCallback((info: ConvertResult) => {
+    const eventName = conversionReportedRef.current ? 'conversion_adjusted' : 'conversion_completed';
+    conversionReportedRef.current = true;
+    trackEvent(eventName, {
+      path_count: info.pathCount,
+      duration_ms: info.durationMs,
+      preset: presetRef.current,
+      trigger: info.trigger,
+    });
+  }, []);
 
-  // New image: paint it onto the working canvas, then kick off a conversion.
-  useEffect(() => {
-    if (!imageSrc) {
-      hasImageRef.current = false;
-      return;
-    }
-    hasImageRef.current = true;
-    // Each image gets its own first successful conversion.
-    conversionReportedRef.current = false;
-    const img = new Image();
-    img.onload = () => {
-      const canvas = canvasRef.current;
-      const svg = svgRef.current;
-      if (!canvas || !svg) return;
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0);
-      setImageDims({ w: img.naturalWidth, h: img.naturalHeight });
-      setSmartRecommendation(analyzeImageForPreset(canvas));
-      prevDispatchedConfigRef.current = configRef.current;
-      convert(canvas, svg, configRef.current, { trigger: 'image', onDone: reportConversion });
-    };
-    img.src = imageSrc;
-    return () => {
-      img.src = '';
-    };
-  }, [imageSrc, convert, reportConversion]);
+  const applyAnalyzedInfo = useCallback((info: AnalyzedImageInfo) => {
+    setImageDims({ w: info.sourceWidth, h: info.sourceHeight });
+    setSmartRecommendation(info.recommendation);
+  }, []);
 
-  // Config change: debounce, then re-convert using the pixels already on the
-  // canvas (no need to re-decode the source image). Cached curve/palette params
-  // use a tighter debounce than full segmentation changes.
+  // Config change: debounce, then re-convert inside the worker using the cached
+  // VTracerSession when segmentation parameters are unchanged.
   useEffect(() => {
-    if (!hasImageRef.current) return;
+    const file = imageFileRef.current;
+    if (!hasImageRef.current || !file) return;
     const prev = prevDispatchedConfigRef.current;
     const needsSegmentation = CONFIG_KEYS.some(
       (key) => prev[key] !== config[key] && SEGMENTATION_CONFIG_KEYS.has(key),
     );
     const delay = needsSegmentation ? 280 : 120;
     const timer = setTimeout(() => {
-      const canvas = canvasRef.current;
-      const svg = svgRef.current;
-      if (!canvas || !svg) return;
+      configTimerRef.current = null;
+      const activeFile = imageFileRef.current;
+      if (!activeFile || !hasImageRef.current) return;
       prevDispatchedConfigRef.current = config;
-      convert(canvas, svg, config, { trigger: 'config', onDone: reportConversion });
+      convert(activeFile, config, {
+        trigger: 'config',
+        isSegmentation: needsSegmentation,
+        onDone: reportConversion,
+      });
     }, delay);
-    return () => clearTimeout(timer);
+    configTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (configTimerRef.current === timer) configTimerRef.current = null;
+    };
   }, [config, convert, reportConversion]);
 
   const handleImage = useCallback(
-    (file: File, source: UploadSource) => {
+    (file: File, source: UploadSource, dims?: { w: number; h: number }) => {
       trackEvent('image_uploaded', {
         source,
         file_type: file.type || 'unknown',
         file_kb: Math.round(file.size / 1024),
       });
+      if (configTimerRef.current) {
+        clearTimeout(configTimerRef.current);
+        configTimerRef.current = null;
+      }
       // Drop the previous vector so we never show a stale result for a new image.
       clearResult();
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       const url = URL.createObjectURL(file);
       urlRef.current = url;
-      setImageDims(null);
+      imageFileRef.current = file;
+      hasImageRef.current = true;
+      conversionReportedRef.current = false;
+      prevDispatchedConfigRef.current = configRef.current;
+      setImageDims(dims ?? null);
       setImageSrc(url);
       setView('after');
       setCopied(false);
       setSmartRecommendation(null);
       setShrinkSession(null);
-      // Keep converter config/preset; a new convert will start from the image-load effect.
+
+      convert(file, configRef.current, {
+        trigger: 'image',
+        isSegmentation: true,
+        onAnalyzed: applyAnalyzedInfo,
+        onDone: reportConversion,
+      });
     },
-    [clearResult],
+    [applyAnalyzedInfo, clearResult, convert, reportConversion],
   );
 
   const handleReplaceImage = useCallback(
-    (file: File) => handleImage(file, 'replace'),
+    (file: File, dims?: { w: number; h: number }) => handleImage(file, 'replace', dims),
     [handleImage],
   );
 
   const handleReset = useCallback(() => {
+    if (configTimerRef.current) {
+      clearTimeout(configTimerRef.current);
+      configTimerRef.current = null;
+    }
     reset();
     if (urlRef.current) {
       URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
     }
+    imageFileRef.current = null;
     hasImageRef.current = false;
     setImageSrc(null);
     setImageDims(null);
@@ -206,31 +225,34 @@ export default function App() {
     ctx.fill();
 
     canvas.toBlob((blob) => {
+      canvas.width = 0;
+      canvas.height = 0;
       if (!blob) return;
-      handleImage(new File([blob], 'svglo-example.png', { type: 'image/png' }), 'example');
+      handleImage(
+        new File([blob], 'svglo-example.png', { type: 'image/png' }),
+        'example',
+        { w: 720, h: 480 },
+      );
     }, 'image/png');
   }, [handleImage]);
 
   const handleRetry = useCallback(() => {
-    const canvas = canvasRef.current;
-    const svg = svgRef.current;
-    if (!canvas || !svg || !hasImageRef.current) return;
+    const file = imageFileRef.current;
+    if (!file || !hasImageRef.current) return;
     prevDispatchedConfigRef.current = config;
-    convert(canvas, svg, config, { trigger: 'retry', onDone: reportConversion });
-  }, [config, convert, reportConversion]);
+    convert(file, config, {
+      trigger: 'retry',
+      isSegmentation: true,
+      onAnalyzed: applyAnalyzedInfo,
+      onDone: reportConversion,
+    });
+  }, [applyAnalyzedInfo, config, convert, reportConversion]);
 
   const handleDownload = useCallback(() => {
     if (!svgString) return;
     const blob = new Blob([svgString], { type: 'image/svg+xml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
     const ts = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    a.download = `svglo-${ts}.svg`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `svglo-${ts}.svg`);
     trackEvent('svg_downloaded', {
       file_kb: Math.round(blob.size / 1024),
       preset: selectedPresetId,
@@ -360,8 +382,7 @@ export default function App() {
             <PreviewPane
               imageSrc={imageSrc}
               imageDims={imageDims}
-              canvasRef={canvasRef}
-              svgRef={svgRef}
+              tracedDims={tracedDims}
               view={view}
               onViewChange={setView}
               status={status}

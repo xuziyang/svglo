@@ -14,6 +14,28 @@ export const ACCEPTED_IMAGE_TYPES = [
 export const ACCEPTED_IMAGE_EXTENSIONS = /\.(png|jpe?g|webp|gif|bmp)$/i;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 40_000_000;
+/**
+ * Maximum pixel budget passed into the WASM vectorizer to prevent OOM and
+ * multi-minute hangs on high-megapixel photos while keeping smaller assets 1:1.
+ */
+export const MAX_TRACE_PIXELS = 2_500_000;
+
+export function computeTraceDimensions(
+  width: number,
+  height: number,
+  maxPixels = MAX_TRACE_PIXELS,
+): { width: number; height: number; scaled: boolean } {
+  const pixels = width * height;
+  if (pixels <= maxPixels || width < 1 || height < 1) {
+    return { width, height, scaled: false };
+  }
+  const scale = Math.sqrt(maxPixels / pixels);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+    scaled: true,
+  };
+}
 
 export type ImageValidationError =
   | 'unsupported'

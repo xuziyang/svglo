@@ -1,35 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { SiteFooter } from './SiteFooter';
 import { Header } from './Header';
 import { SvgToJpgArticle } from './SvgToJpgArticle';
 import { RelatedTools } from './RelatedTools';
 import {
+  computePreviewDimensions,
+  encodeCanvasBlob,
   formatFileSize,
+  LARGE_EXPORT_PIXELS,
   MAX_OUTPUT_EDGE,
   parseSvg,
   readSvg,
+  renderSvgExportBlob,
+  startSvgCanvasRender,
+  triggerBlobDownload,
   type SvgDocument,
 } from '../lib/svgRaster';
 import { activeToolPageCopy, localizedPath, locale } from '../i18n';
 import { trackEvent } from '../lib/analytics';
+
 const QUALITY_OPTIONS = [
   { id: 'compact', value: 0.78 },
   { id: 'balanced', value: 0.9 },
   { id: 'best', value: 0.96 },
 ] as const;
 
+const RENDER_DEBOUNCE_MS = 160;
+const ESTIMATE_DEBOUNCE_MS = 180;
+
 type QualityMode = (typeof QUALITY_OPTIONS)[number]['id'];
 type EstimatedSizes = Partial<Record<QualityMode, number>>;
-
-function estimateJpgSize(canvas: HTMLCanvasElement, quality: number): Promise<number> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => blob ? resolve(blob.size) : reject(new Error('JPG size unavailable')),
-      'image/jpeg',
-      quality,
-    );
-  });
-}
 
 function OutputIcon() {
   return (
@@ -51,6 +52,7 @@ export function SvgToJpgPage() {
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [ready, setReady] = useState(false);
   const [estimatedSizes, setEstimatedSizes] = useState<EstimatedSizes>({});
   const inputRef = useRef<HTMLInputElement>(null);
@@ -59,11 +61,30 @@ export function SvgToJpgPage() {
   const estimateIdRef = useRef(0);
 
   const outputHeight = useMemo(
-    () => svg ? Math.max(1, Math.round(outputWidth * (svg.height / svg.width))) : 0,
+    () => (svg ? Math.max(1, Math.round(outputWidth * (svg.height / svg.width))) : 0),
     [outputWidth, svg],
   );
+  const renderWidth = useDebouncedValue(outputWidth, RENDER_DEBOUNCE_MS, svg);
+  const renderBackground = useDebouncedValue(background, RENDER_DEBOUNCE_MS, svg);
+  const renderHeight = useMemo(
+    () => (svg ? Math.max(1, Math.round(renderWidth * (svg.height / svg.width))) : 0),
+    [renderWidth, svg],
+  );
+  const previewSize = useMemo(
+    () => computePreviewDimensions(renderWidth, renderHeight),
+    [renderWidth, renderHeight],
+  );
+
   const quality = QUALITY_OPTIONS.find((option) => option.id === qualityMode) ?? QUALITY_OPTIONS[1];
-  const formatSize = (bytes: number | undefined) => bytes === undefined ? copy.calculating : formatFileSize(bytes);
+  const invalidSize =
+    outputWidth < 1 || outputWidth > MAX_OUTPUT_EDGE || outputHeight > MAX_OUTPUT_EDGE;
+  const invalidRenderSize =
+    renderWidth < 1 || renderWidth > MAX_OUTPUT_EDGE || renderHeight > MAX_OUTPUT_EDGE;
+  const inputsPending = outputWidth !== renderWidth || background !== renderBackground;
+  const isLargeExport = renderWidth * renderHeight > LARGE_EXPORT_PIXELS;
+
+  const formatSize = (bytes: number | undefined) =>
+    bytes === undefined ? copy.calculating : formatFileSize(bytes);
 
   const loadFile = useCallback(async (file: File | undefined) => {
     if (!file) return;
@@ -74,9 +95,15 @@ export function SvgToJpgPage() {
       setOutputWidth(Math.min(MAX_OUTPUT_EDGE, Math.max(1, naturalWidth)));
       setError(null);
     } catch (reason) {
-      setError(locale === 'zh-CN' ? copy.openError : reason instanceof Error ? reason.message : copy.openError);
+      setError(
+        locale === 'zh-CN'
+          ? copy.openError
+          : reason instanceof Error
+            ? reason.message
+            : copy.openError,
+      );
     }
-  }, []);
+  }, [copy.openError]);
 
   const loadExample = useCallback(() => {
     const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800">
@@ -97,115 +124,190 @@ export function SvgToJpgPage() {
   useEffect(() => {
     document.title = copy.metaTitle;
     const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-    description?.setAttribute(
-      'content',
-      copy.metaDescription,
-    );
+    description?.setAttribute('content', copy.metaDescription);
     const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     const canonicalOrigin = canonical ? new URL(canonical.href).origin : window.location.origin;
     const pageUrl = `${canonicalOrigin}${localizedPath('/svg-to-jpg/')}`;
     canonical?.setAttribute('href', pageUrl);
     document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.setAttribute('content', pageUrl);
-  }, []);
+  }, [copy.metaDescription, copy.metaTitle]);
 
   useEffect(() => {
-    if (!svg || !canvasRef.current || outputHeight > MAX_OUTPUT_EDGE) {
+    if (!svg || !canvasRef.current || invalidRenderSize) {
       setReady(false);
+      setRendering(false);
       return;
     }
 
     const id = ++renderIdRef.current;
     const canvas = canvasRef.current;
-    const blob = new Blob([svg.markup], { type: 'image/svg+xml' });
-    const url = URL.createObjectURL(blob);
-    const image = new Image();
+    setError(null);
     setRendering(true);
     setReady(false);
     setEstimatedSizes({});
 
-    image.onload = () => {
-      if (id !== renderIdRef.current) return;
-      canvas.width = outputWidth;
-      canvas.height = outputHeight;
-      const context = canvas.getContext('2d');
-      if (!context) {
-        setError(copy.canvasError);
-        return;
-      }
-      context.fillStyle = background;
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      setRendering(false);
-      setReady(true);
-      URL.revokeObjectURL(url);
-    };
-    image.onerror = () => {
-      if (id === renderIdRef.current) {
+    const pending = startSvgCanvasRender(
+      svg.markup,
+      canvas,
+      previewSize.width,
+      previewSize.height,
+      renderBackground,
+    );
+
+    void pending.promise
+      .then(() => {
+        if (id !== renderIdRef.current) return;
+        setRendering(false);
+        setReady(true);
+      })
+      .catch(() => {
+        if (id !== renderIdRef.current) return;
         setRendering(false);
         setReady(false);
         setError(copy.renderError);
-      }
-      URL.revokeObjectURL(url);
-    };
-    image.src = url;
+      });
+
     return () => {
-      image.src = '';
-      URL.revokeObjectURL(url);
+      pending.cancel();
     };
-  }, [background, outputHeight, outputWidth, svg]);
+  }, [
+    copy.renderError,
+    invalidRenderSize,
+    previewSize.height,
+    previewSize.width,
+    renderBackground,
+    svg,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!ready || !canvas) return;
+    if (!ready || !canvas || !svg || invalidRenderSize || inputsPending) return;
+
+    const targets = isLargeExport
+      ? QUALITY_OPTIONS.filter(
+          (option) => option.id === qualityMode && estimatedSizes[option.id] === undefined,
+        )
+      : QUALITY_OPTIONS.filter((option) => estimatedSizes[option.id] === undefined);
+
+    if (targets.length === 0) return;
 
     const id = ++estimateIdRef.current;
-    const estimateAll = async () => {
-      const sizes: EstimatedSizes = {};
-      for (const option of QUALITY_OPTIONS) {
+    const timer = setTimeout(() => {
+      const estimateAll = async () => {
+        const sameResolution =
+          previewSize.width === renderWidth && previewSize.height === renderHeight;
+        const sourceCanvas = sameResolution ? canvas : document.createElement('canvas');
+
         try {
-          sizes[option.id] = await estimateJpgSize(canvas, option.value);
+          if (!sameResolution) {
+            await startSvgCanvasRender(
+              svg.markup,
+              sourceCanvas,
+              renderWidth,
+              renderHeight,
+              renderBackground,
+            ).promise;
+          }
+          if (id !== estimateIdRef.current) return;
+
+          for (const option of targets) {
+            try {
+              const blob = await encodeCanvasBlob(sourceCanvas, 'image/jpeg', option.value);
+              if (id !== estimateIdRef.current) return;
+              setEstimatedSizes((prev) => ({ ...prev, [option.id]: blob.size }));
+            } catch {
+              // A missing estimate should not prevent conversion or download.
+            }
+          }
         } catch {
           // A missing estimate should not prevent conversion or download.
+        } finally {
+          if (!sameResolution) {
+            sourceCanvas.width = 0;
+            sourceCanvas.height = 0;
+          }
         }
-        if (id !== estimateIdRef.current) return;
-        setEstimatedSizes({ ...sizes });
-      }
-    };
-    void estimateAll();
+      };
+
+      void estimateAll();
+    }, ESTIMATE_DEBOUNCE_MS);
+
     return () => {
+      clearTimeout(timer);
       estimateIdRef.current++;
     };
-  }, [ready]);
+  }, [
+    estimatedSizes,
+    inputsPending,
+    invalidRenderSize,
+    isLargeExport,
+    previewSize.height,
+    previewSize.width,
+    qualityMode,
+    ready,
+    renderBackground,
+    renderHeight,
+    renderWidth,
+    svg,
+  ]);
 
-  const download = useCallback(() => {
-    if (!canvasRef.current || !svg || !ready) return;
-    canvasRef.current.toBlob((blob) => {
-      if (!blob) {
-        setError(copy.createError);
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${svg.name}.jpg`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+  const download = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!svg || invalidSize || exporting) return;
+    setExporting(true);
+    try {
+      const canReusePreview =
+        ready &&
+        !inputsPending &&
+        canvas &&
+        previewSize.width === outputWidth &&
+        previewSize.height === outputHeight;
+
+      const blob = canReusePreview
+        ? await encodeCanvasBlob(canvas, 'image/jpeg', quality.value)
+        : await renderSvgExportBlob(
+            svg.markup,
+            outputWidth,
+            outputHeight,
+            background,
+            'image/jpeg',
+            quality.value,
+          );
+
+      triggerBlobDownload(blob, `${svg.name}.jpg`);
       trackEvent('raster_tool_downloaded', { format: 'jpg' });
-    }, 'image/jpeg', quality.value);
-  }, [quality, ready, svg]);
+    } catch {
+      setError(copy.createError);
+    } finally {
+      setExporting(false);
+    }
+  }, [
+    background,
+    copy.createError,
+    exporting,
+    inputsPending,
+    invalidSize,
+    outputHeight,
+    outputWidth,
+    previewSize.height,
+    previewSize.width,
+    quality.value,
+    ready,
+    svg,
+  ]);
 
   const reset = useCallback(() => {
     renderIdRef.current++;
     estimateIdRef.current++;
     setSvg(null);
     setReady(false);
+    setRendering(false);
+    setExporting(false);
     setEstimatedSizes({});
     setError(null);
   }, []);
 
-  const invalidSize = outputWidth < 1 || outputWidth > MAX_OUTPUT_EDGE || outputHeight > MAX_OUTPUT_EDGE;
+  const busy = rendering || inputsPending;
 
   return (
     <div className="app svg-jpg-app">
@@ -214,7 +316,9 @@ export function SvgToJpgPage() {
         <section className="svg-jpg-hero">
           <div className="svg-jpg-heading">
             <span className="tool-kicker">SVG → JPG</span>
-            <h1>{copy.heading} <span>{copy.headingAccent}</span></h1>
+            <h1>
+              {copy.heading} <span>{copy.headingAccent}</span>
+            </h1>
             <p>{copy.lead}</p>
           </div>
 
@@ -249,7 +353,9 @@ export function SvgToJpgPage() {
                   event.currentTarget.value = '';
                 }}
               />
-              <div className="svg-jpg-drop-icon"><OutputIcon /></div>
+              <div className="svg-jpg-drop-icon">
+                <OutputIcon />
+              </div>
               <h2>{copy.dropTitle}</h2>
               <p>{copy.dropHint}</p>
               <button
@@ -262,15 +368,26 @@ export function SvgToJpgPage() {
               >
                 {copy.sample}
               </button>
-              {error && <p className="svg-jpg-error" role="alert">{error}</p>}
+              {error && (
+                <p className="svg-jpg-error" role="alert">
+                  {error}
+                </p>
+              )}
             </div>
           ) : (
             <div className="svg-jpg-workspace">
               <aside className="export-settings">
                 <div className="file-chip">
                   <div className="file-type">SVG</div>
-                  <div><strong>{svg.name}.svg</strong><span>{Math.round(svg.width)} × {Math.round(svg.height)}</span></div>
-                  <button type="button" onClick={() => inputRef.current?.click()} aria-label={copy.replace}>{copy.replace}</button>
+                  <div>
+                    <strong>{svg.name}.svg</strong>
+                    <span>
+                      {Math.round(svg.width)} × {Math.round(svg.height)}
+                    </span>
+                  </div>
+                  <button type="button" onClick={() => inputRef.current?.click()} aria-label={copy.replace}>
+                    {copy.replace}
+                  </button>
                   <input
                     ref={inputRef}
                     type="file"
@@ -286,9 +403,24 @@ export function SvgToJpgPage() {
                 <div className="export-field">
                   <label htmlFor="jpg-width">{copy.outputSize}</label>
                   <div className="dimension-row">
-                    <div><input id="jpg-width" type="number" min="1" max={MAX_OUTPUT_EDGE} value={outputWidth} onChange={(event) => setOutputWidth(Number(event.target.value))} /><span>W</span></div>
-                    <span className="dimension-link" aria-label={copy.aspectLocked}>⌁</span>
-                    <div><input type="number" value={outputHeight || ''} readOnly aria-label={copy.outputHeight} /><span>H</span></div>
+                    <div>
+                      <input
+                        id="jpg-width"
+                        type="number"
+                        min="1"
+                        max={MAX_OUTPUT_EDGE}
+                        value={outputWidth}
+                        onChange={(event) => setOutputWidth(Number(event.target.value))}
+                      />
+                      <span>W</span>
+                    </div>
+                    <span className="dimension-link" aria-label={copy.aspectLocked}>
+                      ⌁
+                    </span>
+                    <div>
+                      <input type="number" value={outputHeight || ''} readOnly aria-label={copy.outputHeight} />
+                      <span>H</span>
+                    </div>
                   </div>
                   <p>{copy.sizeHint(MAX_OUTPUT_EDGE)}</p>
                 </div>
@@ -314,34 +446,77 @@ export function SvgToJpgPage() {
                 <div className="export-field">
                   <label htmlFor="jpg-background">{copy.backgroundColor}</label>
                   <div className="color-field">
-                    <input id="jpg-background" type="color" value={background} onChange={(event) => setBackground(event.target.value)} />
-                    <input type="text" value={background.toUpperCase()} onChange={(event) => /^#[0-9a-f]{6}$/i.test(event.target.value) && setBackground(event.target.value)} aria-label={copy.backgroundHex} />
+                    <input
+                      id="jpg-background"
+                      type="color"
+                      value={background}
+                      onChange={(event) => setBackground(event.target.value)}
+                    />
+                    <input
+                      type="text"
+                      value={background.toUpperCase()}
+                      onChange={(event) =>
+                        /^#[0-9a-f]{6}$/i.test(event.target.value) && setBackground(event.target.value)
+                      }
+                      aria-label={copy.backgroundHex}
+                    />
                     {['#ffffff', '#f4f6fb', '#171b26'].map((color) => (
-                      <button key={color} type="button" style={{ background: color }} onClick={() => setBackground(color)} aria-label={copy.useBackground(color)} />
+                      <button
+                        key={color}
+                        type="button"
+                        style={{ background: color }}
+                        onClick={() => setBackground(color)}
+                        aria-label={copy.useBackground(color)}
+                      />
                     ))}
                   </div>
                 </div>
 
-                {invalidSize && <p className="svg-jpg-error" role="alert">{copy.invalidSize(MAX_OUTPUT_EDGE)}</p>}
-                {error && <p className="svg-jpg-error" role="alert">{error}</p>}
-                <button className="download-jpg" type="button" disabled={!ready || rendering || invalidSize} onClick={download}>
-                  {rendering ? copy.renderingPreview : `${copy.download}${estimatedSizes[qualityMode] ? ` · ${formatSize(estimatedSizes[qualityMode])}` : ''}`}
-                  {!rendering && <span aria-hidden>↓</span>}
+                {invalidSize && (
+                  <p className="svg-jpg-error" role="alert">
+                    {copy.invalidSize(MAX_OUTPUT_EDGE)}
+                  </p>
+                )}
+                {error && (
+                  <p className="svg-jpg-error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <button
+                  className="download-jpg"
+                  type="button"
+                  disabled={!ready || busy || exporting || invalidSize}
+                  onClick={() => void download()}
+                >
+                  {exporting
+                    ? copy.exporting
+                    : busy
+                      ? copy.renderingPreview
+                      : `${copy.download}${estimatedSizes[qualityMode] ? ` · ${formatSize(estimatedSizes[qualityMode])}` : ''}`}
+                  {!busy && !exporting && <span aria-hidden>↓</span>}
                 </button>
               </aside>
 
               <section className="jpg-preview" aria-label={copy.preview}>
                 <div className="jpg-preview-bar">
-                  <div><span className="live-dot" /> {copy.preview}</div>
-                  <span>{outputWidth} × {outputHeight}px</span>
+                  <div>
+                    <span className="live-dot" /> {copy.preview}
+                  </div>
+                  <span>
+                    {outputWidth} × {outputHeight}px
+                  </span>
                 </div>
                 <div className="jpg-preview-stage">
                   <canvas ref={canvasRef} aria-label={copy.renderedPreview} />
-                  {rendering && <div className="jpg-rendering">{copy.rendering}</div>}
+                  {busy && <div className="jpg-rendering">{copy.rendering}</div>}
                 </div>
                 <div className="jpg-preview-caption">
-                  <span>{copy.transparentAreas} <i style={{ background }} /> {background.toUpperCase()}</span>
-                  <span>{copy.quality[quality.id]} · {formatSize(estimatedSizes[qualityMode])}</span>
+                  <span>
+                    {copy.transparentAreas} <i style={{ background }} /> {background.toUpperCase()}
+                  </span>
+                  <span>
+                    {copy.quality[quality.id]} · {formatSize(estimatedSizes[qualityMode])}
+                  </span>
                 </div>
               </section>
             </div>
@@ -350,7 +525,11 @@ export function SvgToJpgPage() {
 
         <section className="svg-jpg-explainer">
           {copy.steps.map((step, index) => (
-            <div key={step.title}><span>{String(index + 1).padStart(2, '0')}</span><h2>{step.title}</h2><p>{step.body}</p></div>
+            <div key={step.title}>
+              <span>{String(index + 1).padStart(2, '0')}</span>
+              <h2>{step.title}</h2>
+              <p>{step.body}</p>
+            </div>
           ))}
         </section>
         <SvgToJpgArticle />

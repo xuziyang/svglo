@@ -954,21 +954,6 @@ summary:focus-visible,
     repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 50% / 24px 24px;
 }
 
-/* Wasm working surface — must stay in the DOM with stable IDs. */
-.vt-work {
-  position: absolute !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  clip: rect(0, 0, 0, 0) !important;
-  white-space: nowrap !important;
-  border: 0 !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
 .preview-viewport {
   display: flex;
   align-items: center;
@@ -1162,6 +1147,32 @@ summary:focus-visible,
   display: flex;
   justify-content: center;
   gap: 8px;
+}
+
+.preview-heavy-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 22px 26px;
+  max-width: 400px;
+  text-align: center;
+  color: var(--text);
+}
+.preview-heavy-card > strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.preview-heavy-card > p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.preview-meta-scaled {
+  color: var(--accent);
 }
 
 .preview-empty {

@@ -24,6 +24,7 @@ export interface CommonToolCopy {
   invalidSize: (maximum: number) => string;
   renderingPreview: string;
   rendering: string;
+  exporting: string;
   preview: string;
   renderedPreview: string;
   calculating: string;
@@ -81,6 +82,7 @@ const englishCommon = {
   invalidSize: (maximum: number) => `Keep both dimensions between 1 and ${maximum}px.`,
   renderingPreview: 'Rendering preview…',
   rendering: 'Rendering…',
+  exporting: 'Exporting…',
   calculating: 'Calculating…',
   steps: [
     { title: 'Choose an SVG', body: 'Drop in a logo, icon, illustration, or exported vector file.' },
@@ -101,6 +103,7 @@ const chineseCommon = {
   invalidSize: (maximum: number) => `宽度和高度必须介于 1 至 ${maximum}px 之间。`,
   renderingPreview: '正在生成预览…',
   rendering: '正在渲染…',
+  exporting: '正在导出…',
   calculating: '正在计算…',
   steps: [
     { title: '选择 SVG 文件', body: '上传徽标 Logo、界面图标、插画或从矢量工具导出的 SVG 文件。' },

@@ -6,7 +6,7 @@ import { ACCEPTED_IMAGE_TYPES, imageErrorMessage, imageFromPasteEvent, validateI
 export type ImageSource = 'picker' | 'drop' | 'paste';
 
 interface DropzoneProps {
-  onImage: (file: File, source: ImageSource) => void;
+  onImage: (file: File, source: ImageSource, dims?: { w: number; h: number }) => void;
   onExample: () => void;
 }
 
@@ -27,7 +27,7 @@ export function Dropzone({ onImage, onExample }: DropzoneProps) {
         return;
       }
       setValidationError(null);
-      onImage(file, source);
+      onImage(file, source, { w: result.width, h: result.height });
     },
     [onImage],
   );
