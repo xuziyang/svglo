@@ -65,8 +65,7 @@ export async function readSvg(file: File): Promise<SvgDocument> {
   return parseSvg(await file.text(), file.name);
 }
 
-export function formatFileSize(bytes: number | undefined): string {
-  if (bytes === undefined) return 'Calculating…';
+export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -269,7 +268,11 @@ export async function encodeCanvasBlob(
   return canvasToBlobMainThread(canvas, mimeType, quality);
 }
 
-/** Render an SVG onto an off-DOM canvas at exact target dimensions and encode it. */
+/**
+ * Render an SVG onto an off-DOM canvas at exact target dimensions and encode
+ * it. Passing `signal` aborts a superseded render instead of letting it run
+ * to completion.
+ */
 export async function renderSvgExportBlob(
   svgMarkup: string,
   width: number,
@@ -277,12 +280,17 @@ export async function renderSvgExportBlob(
   background: string | null,
   mimeType: 'image/png' | 'image/jpeg',
   quality?: number,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const canvas = document.createElement('canvas');
+  const pending = startSvgCanvasRender(svgMarkup, canvas, width, height, background);
+  const abort = () => pending.cancel();
+  signal?.addEventListener('abort', abort);
   try {
-    await startSvgCanvasRender(svgMarkup, canvas, width, height, background).promise;
+    await pending.promise;
     return await encodeCanvasBlob(canvas, mimeType, quality);
   } finally {
+    signal?.removeEventListener('abort', abort);
     canvas.width = 0;
     canvas.height = 0;
   }

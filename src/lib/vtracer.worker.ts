@@ -2,7 +2,7 @@ import init, { VTracerSession } from 'vtracer-wasm';
 import wasmUrl from 'vtracer-wasm/vtracer_wasm_bg.wasm?url';
 import {
   analyzePixelsForPreset,
-  SMART_SAMPLE_MAX_EDGE,
+  downsampleRgba,
   type SmartRecommendation,
 } from './imageAnalysis';
 import { computeTraceDimensions } from './imageInput';
@@ -28,10 +28,14 @@ export interface WorkerRenderOptions {
   simplify?: number;
   optimize: 0 | 1 | 2;
   pathPrecision: number;
+  /** Original image size; the serializer uses it for the root `<svg>` size. */
+  sourceWidth?: number;
+  sourceHeight?: number;
 }
 
 export type WorkerRequest =
   | { type: 'warmup'; id: number }
+  | { type: 'dispose'; id: number }
   | {
       type: 'init-image';
       id: number;
@@ -66,6 +70,7 @@ export interface ImageSessionDims {
 
 export type WorkerResponse =
   | { type: 'ready'; id: number }
+  | { type: 'disposed'; id: number }
   | ({
       type: 'analyzed';
       id: number;
@@ -158,45 +163,26 @@ function countSvgPaths(svg: string): number {
 }
 
 /**
- * When tracing ran at a capped resolution, preserve the original image's
- * width/height on the root `<svg>` while keeping `viewBox` aligned to traced coords.
+ * Analyze the decoded pixels for a preset recommendation. The buffer is the
+ * traced RGBA image; it is downsampled to a small sample first.
  */
-function normalizeSvgDimensions(svg: string, dims: ImageSessionDims): string {
-  if (dims.tracedWidth === dims.sourceWidth && dims.tracedHeight === dims.sourceHeight) {
-    return svg;
-  }
-  const tracedAttrs = `viewBox="0 0 ${dims.tracedWidth} ${dims.tracedHeight}" width="${dims.tracedWidth}" height="${dims.tracedHeight}"`;
-  const idx = svg.indexOf(tracedAttrs);
-  if (idx === -1 || idx > 256) return svg;
-  const normalizedAttrs = `viewBox="0 0 ${dims.tracedWidth} ${dims.tracedHeight}" width="${dims.sourceWidth}" height="${dims.sourceHeight}"`;
-  return svg.slice(0, idx) + normalizedAttrs + svg.slice(idx + tracedAttrs.length);
-}
-
-function analyzeOffscreenCanvas(
-  canvas: OffscreenCanvas,
+function analyzeDecodedImage(
+  rgba: Uint8ClampedArray,
+  tracedWidth: number,
+  tracedHeight: number,
   sourceWidth: number,
   sourceHeight: number,
-  tracedData?: Uint8ClampedArray,
 ): SmartRecommendation | null {
   if (sourceWidth < 2 || sourceHeight < 2) return null;
 
-  const { width: cw, height: ch } = canvas;
-  if (tracedData && cw <= SMART_SAMPLE_MAX_EDGE && ch <= SMART_SAMPLE_MAX_EDGE) {
-    return analyzePixelsForPreset(tracedData, cw, ch, sourceWidth, sourceHeight);
-  }
-
-  const scale = Math.min(1, SMART_SAMPLE_MAX_EDGE / Math.max(cw, ch));
-  const sw = Math.max(2, Math.round(cw * scale));
-  const sh = Math.max(2, Math.round(ch * scale));
-  const sample = new OffscreenCanvas(sw, sh);
-  const sctx = sample.getContext('2d');
-  if (!sctx) return null;
-  sctx.imageSmoothingEnabled = false;
-  sctx.drawImage(canvas, 0, 0, sw, sh);
-  const data = sctx.getImageData(0, 0, sw, sh).data;
-  sample.width = 0;
-  sample.height = 0;
-  return analyzePixelsForPreset(data, sw, sh, sourceWidth, sourceHeight);
+  const sample = downsampleRgba(rgba, tracedWidth, tracedHeight);
+  return analyzePixelsForPreset(
+    sample.data,
+    sample.width,
+    sample.height,
+    sourceWidth,
+    sourceHeight,
+  );
 }
 
 async function decodeFileInWorker(
@@ -205,8 +191,8 @@ async function decodeFileInWorker(
   imageKey: number,
 ): Promise<{ rgba: Uint8Array; dims: ImageSessionDims }> {
   const bitmap = await createImageBitmap(file);
-  let sourceWidth = bitmap.width;
-  let sourceHeight = bitmap.height;
+  const sourceWidth = bitmap.width;
+  const sourceHeight = bitmap.height;
   const { width: tracedWidth, height: tracedHeight } = computeTraceDimensions(
     sourceWidth,
     sourceHeight,
@@ -224,11 +210,12 @@ async function decodeFileInWorker(
   }
 
   const imageData = ctx.getImageData(0, 0, tracedWidth, tracedHeight);
-  const recommendation = analyzeOffscreenCanvas(
-    canvas,
+  const recommendation = analyzeDecodedImage(
+    imageData.data,
+    tracedWidth,
+    tracedHeight,
     sourceWidth,
     sourceHeight,
-    imageData.data,
   );
   canvas.width = 0;
   canvas.height = 0;
@@ -267,6 +254,13 @@ async function handleMessage(msg: WorkerRequest): Promise<void> {
       return;
     }
 
+    if (msg.type === 'dispose') {
+      // Release the decoded pixels while keeping the wasm module warm.
+      disposeSession();
+      workerScope.postMessage({ type: 'disposed', id: msg.id });
+      return;
+    }
+
     let active = session;
     if (msg.type === 'init-image') {
       if (!supportsOffscreenDecode()) {
@@ -296,17 +290,25 @@ async function handleMessage(msg: WorkerRequest): Promise<void> {
       return;
     }
 
-    const rawSvg = active.render(msg.options, (progress: number) => {
-      workerScope.postMessage({ type: 'progress', id: msg.id, progress });
-    });
+    // The serializer writes the original image size onto the root `<svg>` so
+    // the output matches the source even when tracing ran at a capped size.
+    const rawSvg = active.render(
+      {
+        ...msg.options,
+        sourceWidth: sessionDims.sourceWidth,
+        sourceHeight: sessionDims.sourceHeight,
+      },
+      (progress: number) => {
+        workerScope.postMessage({ type: 'progress', id: msg.id, progress });
+      },
+    );
 
-    const svg = normalizeSvgDimensions(rawSvg, sessionDims);
-    const pathCount = countSvgPaths(svg);
+    const pathCount = countSvgPaths(rawSvg);
 
     workerScope.postMessage({
       type: 'done',
       id: msg.id,
-      svg,
+      svg: rawSvg,
       pathCount,
       ...sessionDims,
     });

@@ -34,8 +34,8 @@ export default function App() {
     error,
     convert,
     cancel,
-    reset,
     clearResult,
+    release,
   } = useVTracer();
 
   // These refs mirror state so conversion and retry callbacks read the latest
@@ -44,7 +44,6 @@ export default function App() {
   const prevDispatchedConfigRef = useRef<VTracerConfig>(DEFAULT_CONFIG);
   const presetRef = useRef<PresetId>('default');
   const imageFileRef = useRef<File | null>(null);
-  const hasImageRef = useRef(false);
   const urlRef = useRef<string | null>(null);
   const configTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Whether the current image has already produced a successful conversion.
@@ -104,7 +103,7 @@ export default function App() {
   // VTracerSession when segmentation parameters are unchanged.
   useEffect(() => {
     const file = imageFileRef.current;
-    if (!hasImageRef.current || !file) return;
+    if (!file) return;
     const prev = prevDispatchedConfigRef.current;
     const needsSegmentation = CONFIG_KEYS.some(
       (key) => prev[key] !== config[key] && SEGMENTATION_CONFIG_KEYS.has(key),
@@ -113,7 +112,7 @@ export default function App() {
     const timer = setTimeout(() => {
       configTimerRef.current = null;
       const activeFile = imageFileRef.current;
-      if (!activeFile || !hasImageRef.current) return;
+      if (!activeFile) return;
       prevDispatchedConfigRef.current = config;
       convert(activeFile, config, {
         trigger: 'config',
@@ -145,7 +144,6 @@ export default function App() {
       const url = URL.createObjectURL(file);
       urlRef.current = url;
       imageFileRef.current = file;
-      hasImageRef.current = true;
       conversionReportedRef.current = false;
       prevDispatchedConfigRef.current = configRef.current;
       setImageDims(dims ?? null);
@@ -175,19 +173,18 @@ export default function App() {
       clearTimeout(configTimerRef.current);
       configTimerRef.current = null;
     }
-    reset();
+    release();
     if (urlRef.current) {
       URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
     }
     imageFileRef.current = null;
-    hasImageRef.current = false;
     setImageSrc(null);
     setImageDims(null);
     setCopied(false);
     setSmartRecommendation(null);
     setShrinkSession(null);
-  }, [reset]);
+  }, [release]);
 
   const handleExample = useCallback(() => {
     const canvas = document.createElement('canvas');
@@ -238,7 +235,7 @@ export default function App() {
 
   const handleRetry = useCallback(() => {
     const file = imageFileRef.current;
-    if (!file || !hasImageRef.current) return;
+    if (!file) return;
     prevDispatchedConfigRef.current = config;
     convert(file, config, {
       trigger: 'retry',
@@ -279,10 +276,6 @@ export default function App() {
     setShrinkSession(null);
   }, []);
 
-  const handlePreset = useCallback((preset: Preset) => {
-    selectPreset(preset);
-  }, [selectPreset]);
-
   const updateConfig = useCallback((partial: Partial<VTracerConfig>) => {
     setConfig((prev) => ({ ...prev, ...partial }));
     setShrinkSession(null);
@@ -316,12 +309,11 @@ export default function App() {
 
   const shrinkPatch = useMemo(() => buildShrinkPatch(config), [config]);
 
-  const handleShrink = useCallback(() => {
-    if (!shrinkPatch || !svgString) return;
-    const currentBytes = new Blob([svgString]).size;
+  const handleShrink = useCallback((currentBytes: number) => {
+    if (!shrinkPatch || currentBytes <= 0) return;
     setShrinkSession((prev) => prev ?? { originalConfig: config, baselineBytes: currentBytes });
     setConfig((prev) => ({ ...prev, ...shrinkPatch }));
-  }, [shrinkPatch, svgString, config]);
+  }, [shrinkPatch, config]);
 
   const handleUndoShrink = useCallback(() => {
     if (!shrinkSession) return;
@@ -371,7 +363,7 @@ export default function App() {
             <ControlPanel
               config={config}
               onChange={updateConfig}
-              onPreset={handlePreset}
+              onPreset={selectPreset}
               selectedPresetId={selectedPresetId}
               isCustomized={isCustomized}
               onResetPreset={handleResetPreset}

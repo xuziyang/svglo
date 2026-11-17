@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { memo, useId, useState, type ReactNode } from 'react';
 import { t, type MessageKey } from '../i18n';
 import type {
   ClusteringMode,
@@ -37,7 +37,11 @@ const EDGE_LABEL_KEYS: Record<EdgeStyleId, MessageKey> = {
   soft: 'controls.edgeSoft',
 };
 
-export function ControlPanel({
+/**
+ * Memoized so conversion progress ticks do not re-render the whole control
+ * panel; none of its props change while a trace is running.
+ */
+export const ControlPanel = memo(function ControlPanel({
   config,
   onChange,
   onPreset,
@@ -460,7 +464,7 @@ export function ControlPanel({
       )}
     </aside>
   );
-}
+});
 
 function Field({
   label,

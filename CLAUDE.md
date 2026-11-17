@@ -66,17 +66,23 @@ There is no React Router and no backend API. The UI has two states:
    sequence ID ensures a newer run supersedes any in-flight run.
 3. `src/lib/vtracer.ts` and `src/lib/vtracer.worker.ts` decode the image off the
    main thread (`createImageBitmap` + `OffscreenCanvas`, capping tracing input at
-   `2.5 MP` while preserving source dimensions on the root `<svg>`), run preset
-   heuristics, bridge to WebAssembly via `VTracerSession`, count `<path` tags in
-   the worker, and coalesce non-segmentation parameter tweaks so the cached
-   segmentation survives rapid edits.
+   `2.5 MP`), run preset heuristics, bridge to WebAssembly via `VTracerSession`,
+   count `<path` tags in the worker, and coalesce non-segmentation parameter
+   tweaks so the cached segmentation survives rapid edits. The root `<svg>`
+   keeps the source image's width/height while its `viewBox` stays in traced
+   pixels; the wasm serializer writes both, so no markup patching happens in
+   JavaScript. `releaseImage()` frees the decoded pixels when the workspace is
+   left, while the wasm module stays warm.
 4. `src/components/PreviewPane.tsx` renders vector blobs directly for lightweight
    outputs, bakes dense SVGs once to a capped PNG preview, and defers inline
    preview on extreme path/byte counts so the main thread never stalls.
-5. `src/components/SvgToPngPage.tsx`, `src/components/SvgToJpgPage.tsx`,
-   `src/lib/svgRaster.ts`, and `src/lib/raster.worker.ts` debounce width/color
-   changes, cap live preview canvases to `1600px`, and compress PNG/JPEG blobs
-   off the main thread via `OffscreenCanvas` when supported.
+5. `src/hooks/useSvgRasterPreview.ts` owns the shared raster-export pipeline
+   for the SVG → PNG and SVG → JPG tools: it debounces width/color changes,
+   caps live preview canvases to `1600px`, estimates encoded sizes, and exports.
+   `src/components/SvgToPngPage.tsx` and `src/components/SvgToJpgPage.tsx` only
+   supply their controls and copy; `src/lib/svgRaster.ts` and
+   `src/lib/raster.worker.ts` compress PNG/JPEG blobs off the main thread via
+   `OffscreenCanvas` when supported.
 
 ### Parameter mapping
 
@@ -193,9 +199,12 @@ The browser WASM bridge crate lives in `wasm/` and depends on upstream
 with `wasm32-unknown-unknown` and `wasm-pack`:
 
 ```sh
-wasm-pack build wasm --target web --release --out-dir vendor/vtracer-wasm-pkg
+wasm-pack build wasm --target web --release --out-dir ../vendor/vtracer-wasm-pkg
 rm -f vendor/vtracer-wasm-pkg/.gitignore
 ```
+
+`wasm-pack` resolves `--out-dir` relative to the crate directory, so the
+`../` prefix is required to land in the repository's `vendor/` directory.
 
 After updating the package, run:
 

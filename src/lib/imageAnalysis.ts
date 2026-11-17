@@ -18,41 +18,43 @@ export interface SmartRecommendation {
 export const SMART_SAMPLE_MAX_EDGE = 128;
 
 /**
- * Sample pixels on an already-decoded canvas (max 128px edge) to suggest the
- * best-fitting preset without blocking the main thread.
+ * Nearest-neighbour downsample of an RGBA buffer so the longest edge is at
+ * most `maxEdge` pixels. Both the worker and the main-thread fallback sample
+ * the decoded pixels through this one function, so the sampling rules can
+ * never drift apart.
  */
-export function analyzeImageForPreset(
-  canvas: HTMLCanvasElement,
-): SmartRecommendation | null {
-  const { width, height } = canvas;
-  if (width < 2 || height < 2) return null;
+export function downsampleRgba(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  maxEdge = SMART_SAMPLE_MAX_EDGE,
+): { data: Uint8ClampedArray; width: number; height: number } {
+  if (width < 1 || height < 1) return { data, width, height };
+  const scale = Math.min(1, maxEdge / Math.max(width, height));
+  const sw = Math.max(1, Math.round(width * scale));
+  const sh = Math.max(1, Math.round(height * scale));
+  if (sw === width && sh === height) return { data, width, height };
 
-  const scale = Math.min(1, SMART_SAMPLE_MAX_EDGE / Math.max(width, height));
-  const sw = Math.max(2, Math.round(width * scale));
-  const sh = Math.max(2, Math.round(height * scale));
-
-  let data: Uint8ClampedArray;
-  if (scale === 1) {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    data = ctx.getImageData(0, 0, sw, sh).data;
-  } else {
-    const sample = document.createElement('canvas');
-    sample.width = sw;
-    sample.height = sh;
-    const sctx = sample.getContext('2d');
-    if (!sctx) return null;
-    sctx.imageSmoothingEnabled = false;
-    sctx.drawImage(canvas, 0, 0, sw, sh);
-    data = sctx.getImageData(0, 0, sw, sh).data;
+  const out = new Uint8ClampedArray(sw * sh * 4);
+  for (let y = 0; y < sh; y++) {
+    const sy = Math.min(height - 1, Math.floor((y * height) / sh));
+    for (let x = 0; x < sw; x++) {
+      const sx = Math.min(width - 1, Math.floor((x * width) / sw));
+      const src = (sy * width + sx) * 4;
+      const dst = (y * sw + x) * 4;
+      out[dst] = data[src];
+      out[dst + 1] = data[src + 1];
+      out[dst + 2] = data[src + 2];
+      out[dst + 3] = data[src + 3];
+    }
   }
-
-  return analyzePixelsForPreset(data, sw, sh, width, height);
+  return { data: out, width: sw, height: sh };
 }
 
 /**
- * Pure pixel-buffer preset heuristic shared between the Web Worker and main-thread
- * fallback. `data` holds RGBA bytes for a `sw x sh` sample of a `width x height` image.
+ * Pure pixel-buffer preset heuristic shared between the Web Worker and the
+ * main-thread fallback. `data` holds RGBA bytes for a `sw x sh` sample of a
+ * `width x height` image.
  */
 export function analyzePixelsForPreset(
   data: Uint8ClampedArray,

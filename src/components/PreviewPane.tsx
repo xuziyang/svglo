@@ -15,7 +15,7 @@ import {
   imageFromPasteEvent,
   validateImageFile,
 } from '../lib/imageInput';
-import { computePreviewDimensions, renderSvgExportBlob } from '../lib/svgRaster';
+import { computePreviewDimensions, formatFileSize, MAX_PREVIEW_EDGE, renderSvgExportBlob } from '../lib/svgRaster';
 import { Segmented } from './Segmented';
 
 export type PreviewView = 'before' | 'after' | 'compare';
@@ -35,13 +35,6 @@ const BITMAP_PREVIEW_BYTES = 400 * 1024;
 const BITMAP_PREVIEW_PATHS = 4_000;
 const DEFERRED_PREVIEW_BYTES = 6 * 1024 * 1024;
 const DEFERRED_PREVIEW_PATHS = 30_000;
-const MAX_VECTOR_BITMAP_EDGE = 1600;
-
-function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 interface PreviewPaneProps {
   imageSrc: string | null;
@@ -63,7 +56,8 @@ interface PreviewPaneProps {
   copied: boolean;
   canShrink: boolean;
   shrinkBaselineBytes: number | null;
-  onShrink: () => void;
+  /** Receives the current SVG size so the caller can record a shrink baseline. */
+  onShrink: (currentBytes: number) => void;
   onUndoShrink: () => void;
 }
 
@@ -98,11 +92,9 @@ export function PreviewPane(props: PreviewPaneProps) {
   const blockingProgress = running && !hasResult;
   const inlineProgress = running && hasResult;
 
-  const svgBlob = useMemo(
-    () => (svgString ? new Blob([svgString], { type: 'image/svg+xml' }) : null),
-    [svgString],
-  );
-  const svgBytes = svgBlob?.size ?? 0;
+  // The traced SVG is pure ASCII, so its string length is its byte size and
+  // no copy of the markup is needed just to measure it.
+  const svgBytes = svgString ? svgString.length : 0;
 
   const previewMode: PreviewMode = useMemo(() => {
     if (!svgString) return 'none';
@@ -115,10 +107,19 @@ export function PreviewPane(props: PreviewPaneProps) {
     return 'vector';
   }, [svgString, svgBytes, pathCount]);
 
+  // Only the direct vector preview needs the markup as a blob.
+  const svgBlob = useMemo(
+    () =>
+      svgString && previewMode === 'vector'
+        ? new Blob([svgString], { type: 'image/svg+xml' })
+        : null,
+    [svgString, previewMode],
+  );
+
   const directVectorUrl = useMemo(() => {
-    if (!svgBlob || previewMode !== 'vector') return null;
+    if (!svgBlob) return null;
     return URL.createObjectURL(svgBlob);
-  }, [svgBlob, previewMode]);
+  }, [svgBlob]);
 
   useEffect(() => {
     return () => {
@@ -139,17 +140,14 @@ export function PreviewPane(props: PreviewPaneProps) {
       return;
     }
 
-    const refDims = imageDims ?? tracedDims ?? { w: MAX_VECTOR_BITMAP_EDGE, h: MAX_VECTOR_BITMAP_EDGE };
-    const { width, height } = computePreviewDimensions(
-      refDims.w,
-      refDims.h,
-      MAX_VECTOR_BITMAP_EDGE,
-    );
+    const refDims = imageDims ?? tracedDims ?? { w: MAX_PREVIEW_EDGE, h: MAX_PREVIEW_EDGE };
+    const { width, height } = computePreviewDimensions(refDims.w, refDims.h);
 
-    let cancelled = false;
-    void renderSvgExportBlob(svgString, width, height, null, 'image/png')
+    // Supersede a bake that is still running instead of letting it finish.
+    const controller = new AbortController();
+    void renderSvgExportBlob(svgString, width, height, null, 'image/png', undefined, controller.signal)
       .then((blob) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const nextUrl = URL.createObjectURL(blob);
         if (bitmapUrlRef.current) URL.revokeObjectURL(bitmapUrlRef.current);
         bitmapUrlRef.current = nextUrl;
@@ -160,7 +158,7 @@ export function PreviewPane(props: PreviewPaneProps) {
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [previewMode, svgString, imageDims, tracedDims]);
 
@@ -296,7 +294,7 @@ export function PreviewPane(props: PreviewPaneProps) {
       <strong>{t('preview.heavyTitle')}</strong>
       <p>
         {t('preview.heavyBody')
-          .replace('{size}', formatByteSize(svgBytes))
+          .replace('{size}', formatFileSize(svgBytes))
           .replace('{paths}', pathCount.toLocaleString())}
       </p>
       <div className="error-actions">
@@ -304,7 +302,7 @@ export function PreviewPane(props: PreviewPaneProps) {
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={onShrink}
+            onClick={() => onShrink(svgBytes)}
             disabled={running}
           >
             {shrinkBaselineBytes !== null ? t('preview.shrinkMore') : t('preview.shrink')}
@@ -545,7 +543,7 @@ export function PreviewPane(props: PreviewPaneProps) {
                   .replace('{height}', String(tracedDims.h))}
               </span>
             )}
-            {svgString && <span>SVG {formatByteSize(svgBytes)}</span>}
+            {svgString && <span>SVG {formatFileSize(svgBytes)}</span>}
             {svgString && pathCount > 0 && (
               <span>
                 {t('preview.paths')} {pathCount.toLocaleString()}
@@ -555,7 +553,7 @@ export function PreviewPane(props: PreviewPaneProps) {
               <button
                 type="button"
                 className="btn-shrink-inline"
-                onClick={onShrink}
+                onClick={() => onShrink(svgBytes)}
                 disabled={running}
                 title={t('preview.shrinkTitle')}
               >
@@ -578,7 +576,7 @@ export function PreviewPane(props: PreviewPaneProps) {
                   <button
                     type="button"
                     className="btn-shrink-warn"
-                    onClick={onShrink}
+                    onClick={() => onShrink(svgBytes)}
                     disabled={running}
                     title={t('preview.shrinkTitle')}
                   >
@@ -602,17 +600,17 @@ export function PreviewPane(props: PreviewPaneProps) {
               <p className="preview-meta-saved">
                 {shrinkSavedPct > 0
                   ? t('preview.shrinkSaved')
-                      .replace('{before}', formatByteSize(shrinkBaselineBytes))
-                      .replace('{after}', formatByteSize(svgBytes))
+                      .replace('{before}', formatFileSize(shrinkBaselineBytes))
+                      .replace('{after}', formatFileSize(svgBytes))
                       .replace('{percent}', String(shrinkSavedPct))
-                  : `SVG ${formatByteSize(svgBytes)}`}
+                  : `SVG ${formatFileSize(svgBytes)}`}
               </p>
               <div className="preview-meta-actions">
                 {canShrink && (svgBytes >= SHRINKABLE_BYTES || pathCount >= SHRINKABLE_PATHS) && (
                   <button
                     type="button"
                     className="btn-shrink-inline"
-                    onClick={onShrink}
+                    onClick={() => onShrink(svgBytes)}
                     disabled={running}
                     title={t('preview.shrinkTitle')}
                   >

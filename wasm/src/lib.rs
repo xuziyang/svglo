@@ -30,13 +30,17 @@ struct Options {
     simplify: Option<f64>,
     optimize: Option<u8>,
     path_precision: Option<u32>,
+    /// Original (untraced) image size, used for the root `<svg>` dimensions
+    /// when the traced input was downscaled.
+    source_width: Option<u32>,
+    source_height: Option<u32>,
 }
 
 fn err(msg: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&msg.to_string())
 }
 
-fn config_from(options: JsValue) -> Result<Config, JsValue> {
+fn config_from(options: JsValue) -> Result<(Config, Option<(u32, u32)>), JsValue> {
     let opts: Options = if options.is_undefined() || options.is_null() {
         Options::default()
     } else {
@@ -103,10 +107,18 @@ fn config_from(options: JsValue) -> Result<Config, JsValue> {
         config.path_precision = Some(v);
     }
 
-    Ok(config)
+    let source_size = match (opts.source_width, opts.source_height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+        _ => None,
+    };
+
+    Ok((config, source_size))
 }
 
-fn serialize_svg(doc: &VectorDoc, config: &Config) -> String {
+/// Serialize the traced document. `source_size` is the original image size and
+/// is used for the root `<svg>` width/height when the traced input was
+/// downscaled; the `viewBox` always stays in traced pixels.
+fn serialize_svg(doc: &VectorDoc, config: &Config, source_size: Option<(u32, u32)>) -> String {
     let writer = SvgWriter {
         relative: config.optimize >= 1,
         shorthands: config.optimize >= 2,
@@ -120,11 +132,12 @@ fn serialize_svg(doc: &VectorDoc, config: &Config) -> String {
         doc.width, doc.height
     );
     if let Some(idx) = raw.find(&target_open) {
+        let (out_width, out_height) = source_size.unwrap_or((doc.width, doc.height));
         let mut out = String::with_capacity(raw.len() + 32);
         out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         out.push_str(&format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}\" height=\"{}\">",
-            doc.width, doc.height, doc.width, doc.height
+            doc.width, doc.height, out_width, out_height
         ));
         out.push_str(&raw[idx + target_open.len()..]);
         out
@@ -165,7 +178,7 @@ impl VTracerSession {
         options: JsValue,
         on_progress: Option<js_sys::Function>,
     ) -> Result<String, JsValue> {
-        let config = config_from(options)?;
+        let (config, source_size) = config_from(options)?;
         let cancel = CancelToken::new();
         let mut last_pct: i32 = -1;
         let mut cb = |p: Progress| {
@@ -185,6 +198,6 @@ impl VTracerSession {
             .session
             .render_with_progress(&config, &cancel, &mut cb)
             .map_err(err)?;
-        Ok(serialize_svg(&doc, &config))
+        Ok(serialize_svg(&doc, &config, source_size))
     }
 }

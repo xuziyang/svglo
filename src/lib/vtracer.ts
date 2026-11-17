@@ -4,7 +4,7 @@
 // vectorization all run inside the worker so the UI thread stays responsive.
 // `VTracerSession` is cached inside the worker across parameter adjustments.
 
-import { analyzeImageForPreset, type SmartRecommendation } from './imageAnalysis';
+import { analyzePixelsForPreset, downsampleRgba, type SmartRecommendation } from './imageAnalysis';
 import { computeTraceDimensions } from './imageInput';
 import type {
   ImageSessionDims,
@@ -274,6 +274,20 @@ export function abortConversion(): void {
   }
 }
 
+/**
+ * Release the decoded image (worker session and the source blob) while keeping
+ * the wasm module warm, so leaving the workspace does not pin tens of
+ * megabytes of pixels.
+ */
+export function releaseImage(): void {
+  currentFile = null;
+  currentImageKey = 0;
+  workerImageKey = -1;
+  if (worker) {
+    worker.postMessage({ type: 'dispose', id: nextRequestId++ } satisfies WorkerRequest);
+  }
+}
+
 /** Initialise the wasm module inside the worker; allow retry on failure. */
 export function ensureWasm(): Promise<void> {
   if (!warmupPromise) {
@@ -344,8 +358,15 @@ async function decodeFileOnFallbackCanvas(file: Blob): Promise<{
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Could not read 2D canvas context');
     ctx.drawImage(img, 0, 0, width, height);
-    const recommendation = analyzeImageForPreset(canvas);
     const imageData = ctx.getImageData(0, 0, width, height);
+    const sample = downsampleRgba(imageData.data, width, height);
+    const recommendation = analyzePixelsForPreset(
+      sample.data,
+      sample.width,
+      sample.height,
+      sourceWidth,
+      sourceHeight,
+    );
     canvas.width = 0;
     canvas.height = 0;
     return {

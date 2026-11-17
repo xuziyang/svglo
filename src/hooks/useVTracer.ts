@@ -4,6 +4,7 @@ import {
   convertImage,
   ensureWasm,
   isCancelledError,
+  releaseImage,
   type AnalyzedImageInfo,
   type VTracerConfig,
 } from '../lib/vtracer';
@@ -18,10 +19,6 @@ export interface ConvertResult {
   pathCount: number;
   durationMs: number;
   trigger: ConvertTrigger;
-  sourceWidth: number;
-  sourceHeight: number;
-  tracedWidth: number;
-  tracedHeight: number;
 }
 
 export interface ConvertOptions {
@@ -43,10 +40,10 @@ export interface VTracerState {
   convert: (file: Blob, config: VTracerConfig, options: ConvertOptions) => void;
   /** Abort an in-flight run but keep the last good result. */
   cancel: () => void;
-  /** Abort and clear result state (used when leaving the workspace). */
-  reset: () => void;
-  /** Clear the displayed result without tearing down the engine (e.g. new image). */
+  /** Abort and clear result state (used when leaving the workspace or loading a new image). */
   clearResult: () => void;
+  /** Clear the result and release the decoded image held by the engine. */
+  release: () => void;
   preload: () => void;
 }
 
@@ -136,10 +133,6 @@ export function useVTracer(): VTracerState {
             pathCount: result.pathCount,
             durationMs: Date.now() - startedAt,
             trigger: options.trigger,
-            sourceWidth: result.sourceWidth,
-            sourceHeight: result.sourceHeight,
-            tracedWidth: result.tracedWidth,
-            tracedHeight: result.tracedHeight,
           });
         })
         .catch((e: unknown) => {
@@ -172,8 +165,9 @@ export function useVTracer(): VTracerState {
     setStatus(engineReady ? 'idle' : 'loading');
   }, [engineReady]);
 
-  const reset = useCallback(() => {
+  const release = useCallback(() => {
     clearResult();
+    releaseImage();
   }, [clearResult]);
 
   return {
@@ -186,8 +180,8 @@ export function useVTracer(): VTracerState {
     engineReady,
     convert,
     cancel,
-    reset,
     clearResult,
+    release,
     preload,
   };
 }

@@ -1,16 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSvgRasterPreview, type SvgRasterTarget } from '../hooks/useSvgRasterPreview';
 import {
-  computePreviewDimensions,
-  encodeCanvasBlob,
-  formatFileSize,
   MAX_OUTPUT_EDGE,
   parseSvg,
   readSvg,
-  renderSvgExportBlob,
-  startSvgCanvasRender,
-  triggerBlobDownload,
-  type SvgDocument,
 } from '../lib/svgRaster';
 import { SiteFooter } from './SiteFooter';
 import { Header } from './Header';
@@ -20,8 +13,9 @@ import { activeToolPageCopy, localizedPath, locale } from '../i18n';
 import { trackEvent } from '../lib/analytics';
 
 type BackgroundMode = 'transparent' | 'white' | 'dark' | 'custom';
-const RENDER_DEBOUNCE_MS = 160;
-const ESTIMATE_DEBOUNCE_MS = 180;
+
+/** PNG is lossless, so a single encode target is enough. */
+const PNG_TARGETS: readonly SvgRasterTarget[] = [{ id: 'png' }];
 
 function PngIcon() {
   return (
@@ -37,25 +31,11 @@ function PngIcon() {
 
 export function SvgToPngPage() {
   const copy = activeToolPageCopy().png;
-  const [svg, setSvg] = useState<SvgDocument | null>(null);
-  const [outputWidth, setOutputWidth] = useState(1600);
   const [backgroundMode, setBackgroundMode] = useState<BackgroundMode>('transparent');
   const [customColor, setCustomColor] = useState('#ffffff');
   const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [rendering, setRendering] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [estimatedSize, setEstimatedSize] = useState<number>();
   const inputRef = useRef<HTMLInputElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const renderIdRef = useRef(0);
-  const estimateIdRef = useRef(0);
 
-  const outputHeight = useMemo(
-    () => (svg ? Math.max(1, Math.round(outputWidth * (svg.height / svg.width))) : 0),
-    [outputWidth, svg],
-  );
   const background =
     backgroundMode === 'transparent'
       ? null
@@ -65,25 +45,43 @@ export function SvgToPngPage() {
           ? '#171b26'
           : customColor;
 
-  const renderWidth = useDebouncedValue(outputWidth, RENDER_DEBOUNCE_MS, svg);
-  const renderBackground = useDebouncedValue(background, RENDER_DEBOUNCE_MS, svg);
-  const renderHeight = useMemo(
-    () => (svg ? Math.max(1, Math.round(renderWidth * (svg.height / svg.width))) : 0),
-    [renderWidth, svg],
-  );
-  const previewSize = useMemo(
-    () => computePreviewDimensions(renderWidth, renderHeight),
-    [renderWidth, renderHeight],
-  );
+  const handleExported = useCallback(() => {
+    trackEvent('raster_tool_downloaded', { format: 'png' });
+  }, []);
 
-  const invalidSize =
-    outputWidth < 1 || outputWidth > MAX_OUTPUT_EDGE || outputHeight > MAX_OUTPUT_EDGE;
-  const invalidRenderSize =
-    renderWidth < 1 || renderWidth > MAX_OUTPUT_EDGE || renderHeight > MAX_OUTPUT_EDGE;
-  const inputsPending = outputWidth !== renderWidth || background !== renderBackground;
+  const raster = useSvgRasterPreview({
+    background,
+    mimeType: 'image/png',
+    extension: 'png',
+    targets: PNG_TARGETS,
+    selectedTargetId: 'png',
+    renderError: copy.renderError,
+    createError: copy.createError,
+    calculatingLabel: copy.calculating,
+    onExported: handleExported,
+  });
 
-  const formatSize = (bytes: number | undefined) =>
-    bytes === undefined ? copy.calculating : formatFileSize(bytes);
+  const {
+    svg,
+    setSvg,
+    outputWidth,
+    setOutputWidth,
+    outputHeight,
+    estimatedSizes,
+    formatSize,
+    invalidSize,
+    inputsPending,
+    busy,
+    ready,
+    exporting,
+    canvasRef,
+    error,
+    setError,
+    download,
+    reset,
+  } = raster;
+
+  const estimatedSize = estimatedSizes.png;
 
   const loadFile = useCallback(async (file: File | undefined) => {
     if (!file) return;
@@ -101,7 +99,7 @@ export function SvgToPngPage() {
             : copy.openError,
       );
     }
-  }, [copy.openError]);
+  }, [copy.openError, setError, setOutputWidth, setSvg]);
 
   const loadExample = useCallback(() => {
     const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800">
@@ -116,7 +114,7 @@ export function SvgToPngPage() {
     setSvg(parseSvg(markup, 'svglo-png-example.svg'));
     setOutputWidth(1200);
     setError(null);
-  }, []);
+  }, [setError, setOutputWidth, setSvg]);
 
   useEffect(() => {
     document.title = copy.metaTitle;
@@ -130,140 +128,6 @@ export function SvgToPngPage() {
     canonical?.setAttribute('href', pageUrl);
     document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.setAttribute('content', pageUrl);
   }, [copy.metaDescription, copy.metaTitle]);
-
-  useEffect(() => {
-    if (!svg || !canvasRef.current || invalidRenderSize) {
-      setReady(false);
-      setRendering(false);
-      return;
-    }
-
-    const id = ++renderIdRef.current;
-    const canvas = canvasRef.current;
-    setError(null);
-    setRendering(true);
-    setReady(false);
-    setEstimatedSize(undefined);
-
-    const pending = startSvgCanvasRender(
-      svg.markup,
-      canvas,
-      previewSize.width,
-      previewSize.height,
-      renderBackground,
-    );
-
-    void pending.promise
-      .then(() => {
-        if (id !== renderIdRef.current) return;
-        setRendering(false);
-        setReady(true);
-      })
-      .catch(() => {
-        if (id !== renderIdRef.current) return;
-        setRendering(false);
-        setReady(false);
-        setError(copy.renderError);
-      });
-
-    return () => {
-      pending.cancel();
-    };
-  }, [
-    copy.renderError,
-    invalidRenderSize,
-    previewSize.height,
-    previewSize.width,
-    renderBackground,
-    svg,
-  ]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!ready || !canvas || !svg || invalidRenderSize || inputsPending) return;
-
-    const id = ++estimateIdRef.current;
-    const timer = setTimeout(() => {
-      const sameResolution =
-        previewSize.width === renderWidth && previewSize.height === renderHeight;
-      const job = sameResolution
-        ? encodeCanvasBlob(canvas, 'image/png')
-        : renderSvgExportBlob(svg.markup, renderWidth, renderHeight, renderBackground, 'image/png');
-
-      void job
-        .then((blob) => {
-          if (id === estimateIdRef.current) setEstimatedSize(blob.size);
-        })
-        .catch(() => {
-          if (id === estimateIdRef.current) setEstimatedSize(undefined);
-        });
-    }, ESTIMATE_DEBOUNCE_MS);
-
-    return () => {
-      clearTimeout(timer);
-      estimateIdRef.current++;
-    };
-  }, [
-    inputsPending,
-    invalidRenderSize,
-    previewSize.height,
-    previewSize.width,
-    ready,
-    renderBackground,
-    renderHeight,
-    renderWidth,
-    svg,
-  ]);
-
-  const download = useCallback(async () => {
-    const canvas = canvasRef.current;
-    if (!svg || invalidSize || exporting) return;
-    setExporting(true);
-    try {
-      const canReusePreview =
-        ready &&
-        !inputsPending &&
-        canvas &&
-        previewSize.width === outputWidth &&
-        previewSize.height === outputHeight;
-
-      const blob = canReusePreview
-        ? await encodeCanvasBlob(canvas, 'image/png')
-        : await renderSvgExportBlob(svg.markup, outputWidth, outputHeight, background, 'image/png');
-
-      triggerBlobDownload(blob, `${svg.name}.png`);
-      trackEvent('raster_tool_downloaded', { format: 'png' });
-    } catch {
-      setError(copy.createError);
-    } finally {
-      setExporting(false);
-    }
-  }, [
-    background,
-    copy.createError,
-    exporting,
-    inputsPending,
-    invalidSize,
-    outputHeight,
-    outputWidth,
-    previewSize.height,
-    previewSize.width,
-    ready,
-    svg,
-  ]);
-
-  const reset = useCallback(() => {
-    renderIdRef.current++;
-    estimateIdRef.current++;
-    setSvg(null);
-    setReady(false);
-    setRendering(false);
-    setExporting(false);
-    setEstimatedSize(undefined);
-    setError(null);
-  }, []);
-
-  const busy = rendering || inputsPending;
 
   return (
     <div className="app svg-jpg-app svg-png-app">
