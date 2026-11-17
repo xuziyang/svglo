@@ -4,7 +4,7 @@
 // worker's `Session`, so adjusting curve-fitting, mosaic cutout, quantization,
 // or SVG optimization parameters re-renders without re-clustering.
 
-import type { WorkerRequest, WorkerResponse } from './vtracer.worker';
+import type { WorkerRenderOptions, WorkerRequest, WorkerResponse } from './vtracer.worker';
 
 export type ClusteringMode = 'color' | 'watershed' | 'binary';
 export type Hierarchical = 'stacked' | 'cutout';
@@ -181,7 +181,7 @@ export function ensureWasm(): Promise<void> {
   return warmupPromise;
 }
 
-function toWorkerOptions(c: VTracerConfig): Record<string, unknown> {
+function toWorkerOptions(c: VTracerConfig): WorkerRenderOptions {
   return {
     clustering:
       c.colormode === 'binary'
@@ -277,6 +277,11 @@ export async function convertImage(opts: ConvertOptions): Promise<string> {
     const id = nextRequestId++;
     let resent = false;
 
+    const fail = (err: unknown) => {
+      activeJob = null;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+
     activeJob = {
       id,
       onProgress,
@@ -284,25 +289,23 @@ export async function convertImage(opts: ConvertOptions): Promise<string> {
       reject,
       resendImage: () => {
         if (resent) {
-          const job = activeJob;
-          activeJob = null;
-          job?.reject(new Error('Failed to initialize image in worker'));
+          fail(new Error('Failed to initialize image in worker'));
           return;
         }
         resent = true;
         try {
           sendInitImage(id);
         } catch (err) {
-          const job = activeJob;
-          activeJob = null;
-          job?.reject(err instanceof Error ? err : new Error(String(err)));
+          fail(err);
         }
       },
     };
 
     try {
       const w = getWorker();
-      if (workerImageKey === imageKey && !isNewImage) {
+      // A new image bumps `imageKey`, so a match means the worker still holds
+      // this image and can re-render from its cached segmentation.
+      if (workerImageKey === imageKey) {
         w.postMessage({
           type: 'render',
           id,
@@ -313,8 +316,7 @@ export async function convertImage(opts: ConvertOptions): Promise<string> {
         sendInitImage(id);
       }
     } catch (err) {
-      activeJob = null;
-      reject(err instanceof Error ? err : new Error(String(err)));
+      fail(err);
     }
   });
 

@@ -11,6 +11,7 @@ import { trackEvent } from './lib/analytics';
 import { analyzeImageForPreset, type SmartRecommendation } from './lib/imageAnalysis';
 import {
   buildShrinkPatch,
+  CONFIG_KEYS,
   DEFAULT_CONFIG,
   PRESETS,
   SEGMENTATION_CONFIG_KEYS,
@@ -113,8 +114,7 @@ export default function App() {
   useEffect(() => {
     if (!hasImageRef.current) return;
     const prev = prevDispatchedConfigRef.current;
-    const keys = Object.keys(DEFAULT_CONFIG) as (keyof VTracerConfig)[];
-    const needsSegmentation = keys.some(
+    const needsSegmentation = CONFIG_KEYS.some(
       (key) => prev[key] !== config[key] && SEGMENTATION_CONFIG_KEYS.has(key),
     );
     const delay = needsSegmentation ? 280 : 120;
@@ -249,13 +249,17 @@ export default function App() {
     }
   }, [svgString, selectedPresetId]);
 
-  const handlePreset = useCallback((preset: Preset) => {
+  const selectPreset = useCallback((preset: Preset, patch?: Partial<VTracerConfig>) => {
     trackEvent('preset_selected', { preset: preset.id });
     setSelectedPresetId(preset.id);
-    setConfig(preset.config);
+    setConfig(patch ? { ...preset.config, ...patch } : preset.config);
     setSmartRecommendation(null);
     setShrinkSession(null);
   }, []);
+
+  const handlePreset = useCallback((preset: Preset) => {
+    selectPreset(preset);
+  }, [selectPreset]);
 
   const updateConfig = useCallback((partial: Partial<VTracerConfig>) => {
     setConfig((prev) => ({ ...prev, ...partial }));
@@ -267,10 +271,10 @@ export default function App() {
     [selectedPresetId],
   );
 
-  const isCustomized = useMemo(() => {
-    const keys = Object.keys(DEFAULT_CONFIG) as (keyof VTracerConfig)[];
-    return keys.some((key) => selectedPreset.config[key] !== config[key]);
-  }, [config, selectedPreset]);
+  const isCustomized = useMemo(
+    () => CONFIG_KEYS.some((key) => selectedPreset.config[key] !== config[key]),
+    [config, selectedPreset],
+  );
 
   const handleResetPreset = useCallback(() => {
     setConfig(selectedPreset.config);
@@ -281,16 +285,8 @@ export default function App() {
     if (!smartRecommendation) return;
     const preset = PRESETS.find((p) => p.id === smartRecommendation.presetId);
     if (!preset) return;
-    trackEvent('preset_selected', { preset: preset.id });
-    setSelectedPresetId(preset.id);
-    setConfig(
-      smartRecommendation.patch
-        ? { ...preset.config, ...smartRecommendation.patch }
-        : preset.config,
-    );
-    setSmartRecommendation(null);
-    setShrinkSession(null);
-  }, [smartRecommendation]);
+    selectPreset(preset, smartRecommendation.patch);
+  }, [smartRecommendation, selectPreset]);
 
   const handleDismissRecommendation = useCallback(() => {
     setSmartRecommendation(null);

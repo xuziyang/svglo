@@ -90,21 +90,19 @@ export function PreviewPane(props: PreviewPaneProps) {
   const inlineProgress = running && hasResult;
 
   const viewBox = imageDims ? `0 0 ${imageDims.w} ${imageDims.h}` : undefined;
-  const svgBytes = useMemo(
-    () => (svgString ? new Blob([svgString]).size : 0),
-    [svgString],
-  );
-
-  const vectorUrl = useMemo(() => {
+  const vectorPreview = useMemo(() => {
     if (!svgString) return null;
-    return URL.createObjectURL(new Blob([svgString], { type: 'image/svg+xml' }));
+    const blob = new Blob([svgString], { type: 'image/svg+xml' });
+    return { url: URL.createObjectURL(blob), bytes: blob.size };
   }, [svgString]);
+  const vectorUrl = vectorPreview?.url ?? null;
+  const svgBytes = vectorPreview?.bytes ?? 0;
 
   useEffect(() => {
     return () => {
-      if (vectorUrl) URL.revokeObjectURL(vectorUrl);
+      if (vectorPreview) URL.revokeObjectURL(vectorPreview.url);
     };
-  }, [vectorUrl]);
+  }, [vectorPreview]);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });

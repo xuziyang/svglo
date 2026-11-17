@@ -7,6 +7,15 @@ const viteCli = fileURLToPath(new URL('./node_modules/vite/bin/vite.js', import.
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function waitForIdlePreview(page, delayMs) {
+  await page.waitForTimeout(delayMs);
+  await page.waitForFunction(
+    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
+    null,
+    { timeout: 45000 },
+  );
+}
+
 const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--strictPort'], {
   cwd: process.cwd(),
   stdio: 'ignore',
@@ -96,12 +105,7 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   const watershedExpertLabels = await page.locator('.advanced-content .field-label').allTextContents();
   await page.getByRole('button', { name: 'Cutout', exact: true }).click();
   await page.getByRole('button', { name: 'Compact', exact: true }).click();
-  await page.waitForTimeout(350);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 350);
   const watershedCutoutPaths = await page.evaluate(
     () => document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
   );
@@ -144,22 +148,12 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   const reopenedSpeckle = await speckleSlider.inputValue();
 
   // Let the final debounced conversion finish before inspecting the SVG.
-  await page.waitForTimeout(350);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 350);
 
   // Test Smart Preset Recommendation + One-Click Shrink on a synthetic photo image.
   await page.getByRole('button', { name: 'Recommended', exact: true }).click();
   await page.locator('.quick-section input.slider').first().fill('0');
-  await page.waitForTimeout(350);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 350);
 
   const syntheticPhotoBytes = await page.evaluate(async () => {
     const c = document.createElement('canvas');
@@ -187,12 +181,7 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
     mimeType: 'image/png',
     buffer: Buffer.from(syntheticPhotoBytes),
   });
-  await page.waitForTimeout(450);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 450);
 
   const smartAndBeforeShrink = await page.evaluate(() => ({
     hasSmartBanner: document.querySelector('.smart-banner') !== null,
@@ -203,12 +192,7 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   }));
 
   await page.locator('.btn-shrink-inline, .btn-shrink-warn').first().click();
-  await page.waitForTimeout(450);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 450);
 
   const afterShrink = await page.evaluate(() => ({
     pathsAfter: document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
@@ -217,23 +201,13 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   }));
 
   await page.locator('.btn-shrink-undo').click();
-  await page.waitForTimeout(450);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 450);
   const pathsAfterUndo = await page.evaluate(
     () => document.getElementById('vt-svg')?.querySelectorAll('path').length ?? 0,
   );
 
   await page.locator('.smart-apply').click();
-  await page.waitForTimeout(450);
-  await page.waitForFunction(
-    () => !document.querySelector('.preview-overlay') && !document.querySelector('.preview-progress-inline'),
-    null,
-    { timeout: 45000 },
-  );
+  await waitForIdlePreview(page, 450);
   const afterSmartApply = await page.evaluate(() => ({
     hasSmartBanner: document.querySelector('.smart-banner') !== null,
     selectedPreset: document.querySelector('.preset-btn[aria-pressed="true"]')?.textContent?.trim(),

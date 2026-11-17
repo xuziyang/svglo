@@ -1,6 +1,29 @@
 import init, { VTracerSession } from 'vtracer-wasm';
 import wasmUrl from 'vtracer-wasm/vtracer_wasm_bg.wasm?url';
 
+/** CamelCase options object passed straight through to `session.render`. */
+export interface WorkerRenderOptions {
+  clustering: 'bw' | 'watershed' | 'color-cluster';
+  hierarchical: 'stacked' | 'cutout';
+  mode: 'pixel' | 'spline' | 'polygon';
+  filterSpeckle: number;
+  colorPrecision: number;
+  layerDifference: number;
+  watershedDetail: number;
+  binaryThreshold: number;
+  adaptive: boolean;
+  adaptiveWindow: number;
+  adaptiveT: number;
+  maxColors?: number;
+  cornerThreshold: number;
+  lengthThreshold: number;
+  maxIterations: number;
+  spliceThreshold: number;
+  simplify?: number;
+  optimize: 0 | 1 | 2;
+  pathPrecision: number;
+}
+
 export type WorkerRequest =
   | { type: 'warmup'; id: number }
   | {
@@ -10,13 +33,13 @@ export type WorkerRequest =
       buffer: ArrayBuffer;
       width: number;
       height: number;
-      options: Record<string, unknown>;
+      options: WorkerRenderOptions;
     }
   | {
       type: 'render';
       id: number;
       imageKey: number;
-      options: Record<string, unknown>;
+      options: WorkerRenderOptions;
     };
 
 export type WorkerResponse =
@@ -70,24 +93,19 @@ async function handleMessage(msg: WorkerRequest): Promise<void> {
       return;
     }
 
+    let active = session;
     if (msg.type === 'init-image') {
       disposeSession();
       const rgba = new Uint8Array(msg.buffer);
-      session = new VTracerSession(rgba, msg.width, msg.height);
+      active = new VTracerSession(rgba, msg.width, msg.height);
+      session = active;
       sessionImageKey = msg.imageKey;
-    } else if (msg.type === 'render') {
-      if (!session || sessionImageKey !== msg.imageKey) {
-        workerScope.postMessage({ type: 'need-image', id: msg.id });
-        return;
-      }
-    }
-
-    if (!session) {
+    } else if (!active || sessionImageKey !== msg.imageKey) {
       workerScope.postMessage({ type: 'need-image', id: msg.id });
       return;
     }
 
-    const svg = session.render(msg.options, (progress: number) => {
+    const svg = active.render(msg.options, (progress: number) => {
       workerScope.postMessage({ type: 'progress', id: msg.id, progress });
     });
 

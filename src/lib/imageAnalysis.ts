@@ -64,8 +64,20 @@ export function analyzeImageForPreset(
   // 4x4 grid to measure paper/background brightness consistency for uneven shadows.
   const gridLumas: number[][] = Array.from({ length: 16 }, () => []);
 
+  const countFlatNeighbor = (r: number, g: number, b: number, other: number) => {
+    if (data[other + 3] < 32) return;
+    neighborPairs++;
+    if (
+      Math.abs(r - data[other]) <= 4 &&
+      Math.abs(g - data[other + 1]) <= 4 &&
+      Math.abs(b - data[other + 2]) <= 4
+    ) {
+      flatPairs++;
+    }
+  };
+
   for (let y = 0; y < sh; y++) {
-    const gy = Math.min(3, Math.floor((y * 4) / sh));
+    const gy = Math.floor((y * 4) / sh);
     for (let x = 0; x < sw; x++) {
       const idx = (y * sw + x) * 4;
       const r = data[idx];
@@ -90,38 +102,14 @@ export function analyzeImageForPreset(
       else if (luma > 180) brightCount++;
       else midGrayCount++;
 
-      const gx = Math.min(3, Math.floor((x * 4) / sw));
+      const gx = Math.floor((x * 4) / sw);
       gridLumas[gy * 4 + gx].push(luma);
 
       q5.add(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
       q4.add(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4));
 
-      if (x + 1 < sw) {
-        const rIdx = idx + 4;
-        if (data[rIdx + 3] >= 32) {
-          neighborPairs++;
-          if (
-            Math.abs(r - data[rIdx]) <= 4 &&
-            Math.abs(g - data[rIdx + 1]) <= 4 &&
-            Math.abs(b - data[rIdx + 2]) <= 4
-          ) {
-            flatPairs++;
-          }
-        }
-      }
-      if (y + 1 < sh) {
-        const dIdx = idx + sw * 4;
-        if (data[dIdx + 3] >= 32) {
-          neighborPairs++;
-          if (
-            Math.abs(r - data[dIdx]) <= 4 &&
-            Math.abs(g - data[dIdx + 1]) <= 4 &&
-            Math.abs(b - data[dIdx + 2]) <= 4
-          ) {
-            flatPairs++;
-          }
-        }
-      }
+      if (x + 1 < sw) countFlatNeighbor(r, g, b, idx + 4);
+      if (y + 1 < sh) countFlatNeighbor(r, g, b, idx + sw * 4);
     }
   }
 

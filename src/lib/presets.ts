@@ -23,6 +23,8 @@ export const DEFAULT_CONFIG: VTracerConfig = {
   path_precision: 2,
 };
 
+export const CONFIG_KEYS = Object.keys(DEFAULT_CONFIG) as (keyof VTracerConfig)[];
+
 export type PresetId = 'default' | 'bw' | 'poster' | 'photo' | 'pixel';
 
 export interface Preset {
@@ -152,60 +154,63 @@ export function getEdgeStyle(config: VTracerConfig): EdgeStyleId | null {
   return match?.id ?? null;
 }
 
+function shrinkMaxColors(current: number, floor: number): number {
+  return current === 0 || current > 16 ? 16 : Math.max(floor, Math.floor(current / 2));
+}
+
+/** Raise speckle cleanup without exceeding the slider max of 16. */
+function raiseSpeckle(current: number, floor: number, add: number): number {
+  return Math.min(16, Math.max(floor, current + add));
+}
+
+/** Raise curve simplification without exceeding the shrink cap of 3px. */
+function raiseSimplify(current: number, floor: number, add: number): number {
+  return Math.min(3, Math.max(floor, Number((current + add).toFixed(1))));
+}
+
 /**
  * Compute a progressive, mode-aware parameter patch that reduces path count
  * and SVG byte size while preserving the user's chosen visual direction.
  */
 export function buildShrinkPatch(config: VTracerConfig): Partial<VTracerConfig> | null {
   const nextPrecision = config.optimize === 2 ? Math.min(config.path_precision, 1) : Math.min(config.path_precision, 2);
+  const compactOutput = { optimize: 2 as OptimizeLevel, path_precision: nextPrecision };
   let patch: Partial<VTracerConfig>;
 
   if (config.mode === 'none') {
     patch = {
-      filter_speckle: Math.min(16, Math.max(2, config.filter_speckle + 2)),
-      max_colors:
-        config.max_colors === 0 || config.max_colors > 16
-          ? 16
-          : Math.max(4, Math.floor(config.max_colors / 2)),
-      optimize: 2 as OptimizeLevel,
+      filter_speckle: raiseSpeckle(config.filter_speckle, 2, 2),
+      max_colors: shrinkMaxColors(config.max_colors, 4),
+      optimize: 2,
       path_precision: 0,
     };
   } else if (config.colormode === 'binary') {
     patch = {
-      filter_speckle: Math.min(16, Math.max(6, config.filter_speckle + 3)),
-      simplify: Math.min(3, Math.max(1.0, Number((config.simplify + 0.5).toFixed(1)))),
+      filter_speckle: raiseSpeckle(config.filter_speckle, 6, 3),
+      simplify: raiseSimplify(config.simplify, 1, 0.5),
       corner_threshold: Math.max(config.corner_threshold, 90),
       length_threshold: Math.max(config.length_threshold, 5),
-      optimize: 2 as OptimizeLevel,
-      path_precision: nextPrecision,
+      ...compactOutput,
     };
   } else if (config.colormode === 'watershed') {
     patch = {
       watershed_detail: Math.max(32, config.watershed_detail - 32),
-      max_colors:
-        config.max_colors === 0 || config.max_colors > 16
-          ? 16
-          : Math.max(6, Math.floor(config.max_colors / 2)),
-      filter_speckle: Math.min(16, Math.max(8, config.filter_speckle + 3)),
-      simplify: Math.min(3, Math.max(1.2, Number((config.simplify + 0.4).toFixed(1)))),
+      max_colors: shrinkMaxColors(config.max_colors, 6),
+      filter_speckle: raiseSpeckle(config.filter_speckle, 8, 3),
+      simplify: raiseSimplify(config.simplify, 1.2, 0.4),
       corner_threshold: Math.max(config.corner_threshold, 110),
       length_threshold: Math.max(config.length_threshold, 5.5),
-      optimize: 2 as OptimizeLevel,
-      path_precision: nextPrecision,
+      ...compactOutput,
     };
   } else {
     patch = {
-      max_colors:
-        config.max_colors === 0 || config.max_colors > 16
-          ? 16
-          : Math.max(6, Math.floor(config.max_colors / 2)),
+      max_colors: shrinkMaxColors(config.max_colors, 6),
       layer_difference: Math.min(128, Math.max(32, config.layer_difference + 16)),
-      filter_speckle: Math.min(16, Math.max(8, config.filter_speckle + 3)),
-      simplify: Math.min(3, Math.max(1.0, Number((config.simplify + 0.4).toFixed(1)))),
+      filter_speckle: raiseSpeckle(config.filter_speckle, 8, 3),
+      simplify: raiseSimplify(config.simplify, 1, 0.4),
       corner_threshold: Math.max(config.corner_threshold, 90),
       length_threshold: Math.max(config.length_threshold, 5),
-      optimize: 2 as OptimizeLevel,
-      path_precision: nextPrecision,
+      ...compactOutput,
     };
   }
 
