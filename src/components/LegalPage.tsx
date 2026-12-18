@@ -1,6 +1,6 @@
 import { Header } from './Header';
 import { SiteFooter } from './SiteFooter';
-import { legalPages, locale, type LegalPageId } from '../i18n';
+import { legalPages, type LegalPageId } from '../i18n';
 
 interface LegalPageProps {
   page: LegalPageId;
@@ -8,7 +8,7 @@ interface LegalPageProps {
 
 /** Static trust pages: about, contact, privacy policy, and terms. */
 export function LegalPage({ page }: LegalPageProps) {
-  const copy = legalPages[locale][page];
+  const copy = legalPages[page];
 
   return (
     <div className="app">

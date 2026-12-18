@@ -4,8 +4,8 @@ Repository guidance for coding agents working on SVGlo.
 
 ## Project overview
 
-SVGlo is a multilingual image-to-SVG converter built with React 18, Vite 5,
-TypeScript, and visioncortex VTracer.
+SVGlo is an English-first image-to-SVG converter with a Simplified Chinese
+landing page, built with React 18, Vite 5, TypeScript, and visioncortex VTracer.
 
 - The production output is a static site in `dist/`.
 - Image decoding and vectorization run locally in the browser.
@@ -37,8 +37,9 @@ node e2e-test.mjs
 
 The smoke test starts a preview server on port 4174, opens the system Google
 Chrome through Playwright, converts the built-in example image, verifies the
-English and Simplified Chinese routes, and asserts that SVG paths were
-generated. It requires Google Chrome to be installed.
+English routes and the Simplified Chinese landing page, checks that removed
+Chinese subpages return 404, and asserts that SVG paths were generated. It
+requires Google Chrome to be installed.
 
 ## Architecture
 
@@ -111,22 +112,23 @@ upstream demo's defaults change.
 | `src/i18n/index.ts` | Path-based locale selection, typed `t()` lookup, and content exports |
 | `src/i18n/article.ts` | English article and FAQ content |
 | `src/i18n/article.zhCN.ts` | Simplified Chinese article and FAQ content |
-| `src/i18n/legal.ts` | About, contact, privacy, and terms copy in both languages |
+| `src/i18n/legal.ts` | English about, contact, privacy, and terms copy |
 | `src/components/LegalPage.tsx` | Shared layout for the trust pages |
 | `src/components/ConsentBanner.tsx` | First-visit analytics consent choice |
 | `vite-plugin-static-html.ts` | Metadata, JSON-LD, SEO shell, sitemap, robots, ads.txt, static 404 |
 
-English remains the default at `/`. Simplified Chinese is served at `/zh-cn/`,
-`/zh-cn/svg-to-jpg/`, and `/zh-cn/svg-to-png/`. The active locale is derived
-from the pathname, and the header contains a current-language dropdown that
-switches to the matching route in another language.
+English remains the default at `/`. Simplified Chinese is served only at
+`/zh-cn/`; the Chinese landing page links to the English tool and trust pages.
+The header language switch goes to `/zh-cn/` for Chinese and to the matching
+English route for English. Removed Chinese subpages must stay 404s and must not
+be emitted, linked, or listed in the sitemap.
 
-Trust pages live at `/about/`, `/contact/`, `/privacy/`, and `/terms/`, with
-Chinese counterparts under `/zh-cn/`. Their copy is typed in
-`src/i18n/legal.ts` and rendered by `src/components/LegalPage.tsx`; the build
-plugin emits static HTML for each route. Keep the privacy policy aligned with
-the actual data flows (GA4, Cloudflare, AdSense) and keep the footer links real
-`<a href>` elements rather than JavaScript-only dialogs.
+Trust pages live only at `/about/`, `/contact/`, `/privacy/`, and `/terms/`.
+Their copy is typed in `src/i18n/legal.ts` and rendered by
+`src/components/LegalPage.tsx`; the build plugin emits static HTML for each
+route. Keep the privacy policy aligned with the actual data flows (GA4,
+Cloudflare, AdSense) and keep the footer links real `<a href>` elements rather
+than JavaScript-only dialogs.
 
 Analytics consent: `index.html` sets Google Consent Mode defaults (all denied)
 before `gtag('config')`, using a stored `svglo-analytics-consent` value.
@@ -143,17 +145,13 @@ Expected build output:
 ```text
 dist/
   index.html
+  svg-to-jpg/index.html
+  svg-to-png/index.html
   zh-cn/index.html
-  zh-cn/svg-to-jpg/index.html
-  zh-cn/svg-to-png/index.html
   about/index.html
   contact/index.html
   privacy/index.html
   terms/index.html
-  zh-cn/about/index.html
-  zh-cn/contact/index.html
-  zh-cn/privacy/index.html
-  zh-cn/terms/index.html
   404.html
   robots.txt
   sitemap.xml

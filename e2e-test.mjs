@@ -41,9 +41,18 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
   if (!chineseLocaleResponse.ok) {
     throw new Error(`Expected /zh-cn/ to load, got ${chineseLocaleResponse.status}`);
   }
-  for (const route of ['/zh-cn/svg-to-jpg/', '/zh-cn/svg-to-png/']) {
+  for (const route of [
+    '/zh-cn/svg-to-jpg/',
+    '/zh-cn/svg-to-png/',
+    '/zh-cn/about/',
+    '/zh-cn/contact/',
+    '/zh-cn/privacy/',
+    '/zh-cn/terms/',
+  ]) {
     const response = await fetch(`http://localhost:${PORT}${route}`);
-    if (!response.ok) throw new Error(`Expected ${route} to load, got ${response.status}`);
+    if (response.status !== 404) {
+      throw new Error(`Expected ${route} to return 404, got ${response.status}`);
+    }
   }
 
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -356,6 +365,9 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
       label: link.textContent?.replace('✓', '').trim() ?? '',
       href: link.getAttribute('href'),
     })),
+    navHrefs: [...document.querySelectorAll('.header-nav .tool-link, .footer-links a')].map((link) =>
+      link.getAttribute('href'),
+    ),
     canonical: document.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null,
   }));
   await page.click('.dropzone-example button');
@@ -372,48 +384,17 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
     && chineseResult.currentLanguage === '简体中文'
     && chineseResult.languageLinks.some((link) => link.label === 'English' && link.href === '/')
     && chineseResult.canonical?.endsWith('/zh-cn/')
+    && ['/zh-cn/', '/svg-to-jpg/', '/svg-to-png/', '/about/', '/contact/', '/privacy/', '/terms/']
+      .every((href) => chineseResult.navHrefs.includes(href))
+    && chineseResult.navHrefs.every((href) => !href?.startsWith('/zh-cn/') || href === '/zh-cn/')
     && chineseWorkspace.quickLabels.includes('颜色数量')
     && chineseWorkspace.quickLabels.includes('清理杂点')
     && chineseWorkspace.quickLabels.includes('边缘风格')
     && chineseWorkspace.quickLabels.includes('图层结构')
     && chineseWorkspace.expertToggle === '3. 专家参数';
 
-  const chineseTools = [];
-  for (const tool of ['svg-to-jpg', 'svg-to-png']) {
-    await page.goto(`http://localhost:${PORT}/zh-cn/${tool}/`, { waitUntil: 'domcontentloaded' });
-    await page.locator('.example-link').click();
-    await page.waitForSelector('button.download-jpg:not([disabled])', { timeout: 15000 });
-    await page.locator(`#${tool === 'svg-to-jpg' ? 'jpg' : 'png'}-width`).fill('2400');
-    await page.waitForTimeout(300);
-    await page.waitForSelector('button.download-jpg:not([disabled])', { timeout: 15000 });
-    chineseTools.push(await page.evaluate(() => ({
-      documentLang: document.documentElement.lang,
-      title: document.title,
-      heading: document.querySelector('h1')?.textContent?.trim() ?? null,
-      currentLanguage: document.querySelector('.lang-switch > span')?.textContent?.trim() ?? null,
-      englishHref: [...document.querySelectorAll('.language-menu-popover a')]
-        .find((link) => link.getAttribute('lang') === 'en')
-        ?.getAttribute('href') ?? null,
-      canonical: document.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null,
-      downloadText: document.querySelector('button.download-jpg')?.textContent?.trim() ?? null,
-    })));
-  }
-  const chineseToolsOk =
-    chineseTools[0]?.documentLang === 'zh-CN'
-    && chineseTools[0]?.heading?.includes('SVG 转 JPG 转换器')
-    && chineseTools[0]?.currentLanguage === '简体中文'
-    && chineseTools[0]?.englishHref === '/svg-to-jpg/'
-    && chineseTools[0]?.canonical?.endsWith('/zh-cn/svg-to-jpg/')
-    && chineseTools[0]?.downloadText?.includes('下载 JPG')
-    && chineseTools[1]?.documentLang === 'zh-CN'
-    && chineseTools[1]?.heading?.includes('SVG 转 PNG 转换器')
-    && chineseTools[1]?.currentLanguage === '简体中文'
-    && chineseTools[1]?.englishHref === '/svg-to-png/'
-    && chineseTools[1]?.canonical?.endsWith('/zh-cn/svg-to-png/')
-    && chineseTools[1]?.downloadText?.includes('下载 PNG');
-
   console.log(JSON.stringify({
-    ok: ok && chineseOk && chineseToolsOk && errors.length === 0,
+    ok: ok && chineseOk && errors.length === 0,
     english: result,
     largeImageCheck,
     controls: {
@@ -430,13 +411,12 @@ const server = spawn(process.execPath, [viteCli, 'preview', '--port', PORT, '--s
     },
     chinese: chineseResult,
     chineseWorkspace,
-    chineseTools,
     consoleErrors: errors,
   }, null, 2));
 
   await browser.close();
   server.kill();
-  process.exit(ok && chineseOk && chineseToolsOk ? 0 : 1);
+  process.exit(ok && chineseOk && errors.length === 0 ? 0 : 1);
 })().catch((e) => {
   console.error('TEST FAILED:', e);
   server.kill();

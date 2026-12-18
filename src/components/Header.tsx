@@ -107,7 +107,7 @@ export function Header({ hasImage, onReset, currentTool = 'image-to-svg' }: Head
                 <span>English</span>
                 {locale === 'en' && <span aria-hidden>✓</span>}
               </a>
-              <a className={locale === 'zh-CN' ? 'is-current' : ''} href={localizedPath(currentPath, 'zh-CN')} lang="zh-CN">
+              <a className={locale === 'zh-CN' ? 'is-current' : ''} href={localizedPath('/', 'zh-CN')} lang="zh-CN">
                 <span>简体中文</span>
                 {locale === 'zh-CN' && <span aria-hidden>✓</span>}
               </a>

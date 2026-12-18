@@ -18,9 +18,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {legalPage ? (
       <LegalPage page={legalPage} />
-    ) : pathname === '/svg-to-jpg' || pathname === '/zh-cn/svg-to-jpg' ? (
+    ) : pathname === '/svg-to-jpg' ? (
       <SvgToJpgPage />
-    ) : pathname === '/svg-to-png' || pathname === '/zh-cn/svg-to-png' ? (
+    ) : pathname === '/svg-to-png' ? (
       <SvgToPngPage />
     ) : (
       <App />

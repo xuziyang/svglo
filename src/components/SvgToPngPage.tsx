@@ -9,7 +9,7 @@ import { SiteFooter } from './SiteFooter';
 import { Header } from './Header';
 import { RelatedTools } from './RelatedTools';
 import { SvgToPngArticle } from './SvgToPngArticle';
-import { activeToolPageCopy, localizedPath, locale } from '../i18n';
+import { activeToolPageCopy, localizedPath } from '../i18n';
 import { trackEvent } from '../lib/analytics';
 
 type BackgroundMode = 'transparent' | 'white' | 'dark' | 'custom';
@@ -91,13 +91,7 @@ export function SvgToPngPage() {
       setOutputWidth(Math.min(MAX_OUTPUT_EDGE, Math.max(1, Math.round(next.width))));
       setError(null);
     } catch (reason) {
-      setError(
-        locale === 'zh-CN'
-          ? copy.openError
-          : reason instanceof Error
-            ? reason.message
-            : copy.openError,
-      );
+      setError(reason instanceof Error ? reason.message : copy.openError);
     }
   }, [copy.openError, setError, setOutputWidth, setSvg]);
 

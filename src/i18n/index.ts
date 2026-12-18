@@ -3,11 +3,9 @@ import { zhCN } from './zhCN';
 import type { Locale, MessageKey } from './types';
 import { articleContent } from './article';
 import { zhCNArticleContent } from './article.zhCN';
-import { enToolPages, zhCNToolPages } from './toolPages';
+import { enToolPages } from './toolPages';
 import { svgToJpgArticle } from './svgToJpgArticle';
 import { svgToPngArticle } from './svgToPngArticle';
-import { zhCNSvgToJpgArticle } from './svgToJpgArticle.zhCN';
-import { zhCNSvgToPngArticle } from './svgToPngArticle.zhCN';
 import { legalPages } from './legal';
 import type { LegalPageId } from './legal';
 
@@ -19,8 +17,13 @@ export { zhCNArticleContent } from './article.zhCN';
 export { legalPages, SUPPORT_EMAIL, REPO_URL, LEGAL_PAGE_IDS, legalPageFromPath } from './legal';
 export type { LegalPageId, LegalPageCopy, LegalSection, LegalBlock } from './legal';
 
+const ZH_CN_HOME_PATH = '/zh-cn/';
+
+/** Only the Chinese landing page is localized; all other routes are English. */
 export function localeFromPath(pathname: string): Locale {
-  return pathname === '/zh-cn' || pathname.startsWith('/zh-cn/') ? 'zh-CN' : 'en';
+  return pathname === '/zh-cn' || pathname === ZH_CN_HOME_PATH || pathname === '/zh-cn/index.html'
+    ? 'zh-CN'
+    : 'en';
 }
 
 export const locale: Locale =
@@ -44,7 +47,7 @@ export function activeArticleContent() {
 }
 
 export function homePath(): string {
-  return locale === 'zh-CN' ? '/zh-cn/' : '/';
+  return locale === 'zh-CN' ? ZH_CN_HOME_PATH : '/';
 }
 
 export type LegalPath = `/${LegalPageId}/`;
@@ -53,18 +56,18 @@ export function localizedPath(
   path: '/' | '/svg-to-jpg/' | '/svg-to-png/' | LegalPath,
   targetLocale = locale,
 ): string {
-  if (targetLocale === 'en') return path;
-  return path === '/' ? '/zh-cn/' : `/zh-cn${path}`;
+  if (targetLocale === 'zh-CN' && path === '/') return ZH_CN_HOME_PATH;
+  return path;
 }
 
 export function activeToolPageCopy() {
-  return locale === 'zh-CN' ? zhCNToolPages : enToolPages;
+  return enToolPages;
 }
 
 export function activeSvgToJpgArticle() {
-  return locale === 'zh-CN' ? zhCNSvgToJpgArticle : svgToJpgArticle;
+  return svgToJpgArticle;
 }
 
 export function activeSvgToPngArticle() {
-  return locale === 'zh-CN' ? zhCNSvgToPngArticle : svgToPngArticle;
+  return svgToPngArticle;
 }

@@ -10,7 +10,7 @@ import {
   parseSvg,
   readSvg,
 } from '../lib/svgRaster';
-import { activeToolPageCopy, localizedPath, locale } from '../i18n';
+import { activeToolPageCopy, localizedPath } from '../i18n';
 import { trackEvent } from '../lib/analytics';
 
 const QUALITY_OPTIONS = [
@@ -92,13 +92,7 @@ export function SvgToJpgPage() {
       setOutputWidth(Math.min(MAX_OUTPUT_EDGE, Math.max(1, naturalWidth)));
       setError(null);
     } catch (reason) {
-      setError(
-        locale === 'zh-CN'
-          ? copy.openError
-          : reason instanceof Error
-            ? reason.message
-            : copy.openError,
-      );
+      setError(reason instanceof Error ? reason.message : copy.openError);
     }
   }, [copy.openError, setError, setOutputWidth, setSvg]);
 

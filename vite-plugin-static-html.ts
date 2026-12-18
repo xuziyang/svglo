@@ -5,19 +5,14 @@ import {
   articleContent,
   en,
   legalPages,
-  localizedPath,
   LEGAL_PAGE_IDS,
   zhCN,
   zhCNArticleContent,
   type LegalPageCopy,
   type LegalPageId,
-  type Locale,
 } from './src/i18n';
 import { svgToJpgArticle } from './src/i18n/svgToJpgArticle';
 import { svgToPngArticle } from './src/i18n/svgToPngArticle';
-import { zhCNSvgToJpgArticle } from './src/i18n/svgToJpgArticle.zhCN';
-import { zhCNSvgToPngArticle } from './src/i18n/svgToPngArticle.zhCN';
-import { zhCNToolPages } from './src/i18n/toolPages';
 
 export const DEFAULT_SITE_URL = 'https://svglo.com';
 
@@ -25,12 +20,10 @@ const HAS_EXTENSION_RE = /\.[a-zA-Z0-9]+$/;
 const OG_IMAGE_PATH = '/og-image.png';
 const OG_IMAGE_ALT = 'SVGlo — free online SVG converter for PNG, JPG, and other images';
 const SVG_TO_JPG_PATH = '/svg-to-jpg/';
-const ZH_CN_SVG_TO_JPG_PATH = '/zh-cn/svg-to-jpg/';
 const SVG_TO_JPG_TITLE = 'SVG to JPG Converter – Convert SVG to JPEG | SVGlo';
 const SVG_TO_JPG_DESCRIPTION =
   "Use SVGlo's free SVG to JPG converter to set image size, quality, and background color. Convert SVG to JPEG privately in your browser with no uploads.";
 const SVG_TO_PNG_PATH = '/svg-to-png/';
-const ZH_CN_SVG_TO_PNG_PATH = '/zh-cn/svg-to-png/';
 const SVG_TO_PNG_TITLE = 'SVG to PNG Converter – Convert SVG to PNG Online | SVGlo';
 const SVG_TO_PNG_DESCRIPTION =
   'Convert SVG to PNG online for free with SVGlo. Preserve transparency, set exact dimensions, preview the result, and download a lossless PNG without uploads.';
@@ -125,7 +118,6 @@ function buildSvgToJpgHeadTags(origin = siteOrigin()): string {
     `<meta name="description" content="${escapeMarkup(SVG_TO_JPG_DESCRIPTION)}" />`,
     `<link rel="canonical" href="${escapeMarkup(canonical)}" />`,
     `<link rel="alternate" hreflang="en" href="${escapeMarkup(canonical)}" />`,
-    `<link rel="alternate" hreflang="zh-CN" href="${escapeMarkup(`${origin}${ZH_CN_SVG_TO_JPG_PATH}`)}" />`,
     `<link rel="alternate" hreflang="x-default" href="${escapeMarkup(canonical)}" />`,
     `<meta property="og:type" content="website" />`,
     `<meta property="og:site_name" content="SVGlo" />`,
@@ -228,7 +220,6 @@ function buildSvgToPngHeadTags(origin = siteOrigin()): string {
     `<meta name="description" content="${escapeMarkup(SVG_TO_PNG_DESCRIPTION)}" />`,
     `<link rel="canonical" href="${escapeMarkup(canonical)}" />`,
     `<link rel="alternate" hreflang="en" href="${escapeMarkup(canonical)}" />`,
-    `<link rel="alternate" hreflang="zh-CN" href="${escapeMarkup(`${origin}${ZH_CN_SVG_TO_PNG_PATH}`)}" />`,
     `<link rel="alternate" hreflang="x-default" href="${escapeMarkup(canonical)}" />`,
     `<meta property="og:type" content="website" />`,
     `<meta property="og:site_name" content="SVGlo" />`,
@@ -296,125 +287,6 @@ function buildSvgToPngHtml(homeHtml: string, origin = siteOrigin()): string {
     headTags: buildSvgToPngHeadTags(origin),
     title: SVG_TO_PNG_TITLE,
     shell: buildSvgToPngShell(),
-  });
-}
-
-function buildZhCNToolHeadTags(tool: 'jpg' | 'png', origin = siteOrigin()): string {
-  const copy = zhCNToolPages[tool];
-  const article = tool === 'jpg' ? zhCNSvgToJpgArticle : zhCNSvgToPngArticle;
-  const chinesePath = tool === 'jpg' ? ZH_CN_SVG_TO_JPG_PATH : ZH_CN_SVG_TO_PNG_PATH;
-  const englishPath = tool === 'jpg' ? SVG_TO_JPG_PATH : SVG_TO_PNG_PATH;
-  const canonical = `${origin}${chinesePath}`;
-  const englishCanonical = `${origin}${englishPath}`;
-  const image = `${origin}${OG_IMAGE_PATH}`;
-  const graph = {
-    '@context': 'https://schema.org',
-    '@graph': [
-      {
-        '@type': 'WebApplication',
-        name: `${copy.heading} - SVGlo`,
-        url: canonical,
-        applicationCategory: 'DesignApplication',
-        operatingSystem: 'Any',
-        offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
-        description: copy.metaDescription,
-        image,
-        inLanguage: 'zh-CN',
-      },
-      {
-        '@type': 'FAQPage',
-        mainEntity: article.faq.map((item) => ({
-          '@type': 'Question',
-          name: item.q,
-          acceptedAnswer: { '@type': 'Answer', text: item.a },
-        })),
-      },
-    ],
-  };
-  const jsonLd = JSON.stringify(graph).replace(/</g, '\\u003c');
-  return [
-    `<meta name="description" content="${escapeMarkup(copy.metaDescription)}" />`,
-    `<link rel="canonical" href="${escapeMarkup(canonical)}" />`,
-    `<link rel="alternate" hreflang="en" href="${escapeMarkup(englishCanonical)}" />`,
-    `<link rel="alternate" hreflang="zh-CN" href="${escapeMarkup(canonical)}" />`,
-    `<link rel="alternate" hreflang="x-default" href="${escapeMarkup(englishCanonical)}" />`,
-    `<meta property="og:type" content="website" />`,
-    `<meta property="og:site_name" content="SVGlo" />`,
-    `<meta property="og:title" content="${escapeMarkup(copy.metaTitle)}" />`,
-    `<meta property="og:description" content="${escapeMarkup(copy.metaDescription)}" />`,
-    `<meta property="og:url" content="${escapeMarkup(canonical)}" />`,
-    `<meta property="og:image" content="${escapeMarkup(image)}" />`,
-    `<meta property="og:locale" content="zh_CN" />`,
-    `<meta name="twitter:card" content="summary_large_image" />`,
-    `<meta name="twitter:title" content="${escapeMarkup(copy.metaTitle)}" />`,
-    `<meta name="twitter:description" content="${escapeMarkup(copy.metaDescription)}" />`,
-    `<meta name="twitter:image" content="${escapeMarkup(image)}" />`,
-    `<script type="application/ld+json">${jsonLd}</script>`,
-  ].join('\n    ');
-}
-
-function buildZhCNToolShell(tool: 'jpg' | 'png'): string {
-  const copy = zhCNToolPages[tool];
-  const article = tool === 'jpg' ? zhCNSvgToJpgArticle : zhCNSvgToPngArticle;
-  const format = tool.toUpperCase();
-  const sections = article.sections
-    .map(
-      (section) =>
-        `        <section aria-labelledby="svg-${tool}-${section.id}">
-          <h2 id="svg-${tool}-${section.id}">${escapeMarkup(section.title)}</h2>
-${section.paragraphs.map((paragraph) => `          <p>${escapeMarkup(paragraph)}</p>`).join('\n')}
-        </section>`,
-    )
-    .join('\n');
-  const faq = article.faq
-    .map(
-      (item) =>
-        `        <details>
-          <summary><h3>${escapeMarkup(item.q)}</h3></summary>
-          <p>${escapeMarkup(item.a)}</p>
-        </details>`,
-    )
-    .join('\n');
-
-  return `<div class="seo-shell">
-      <header class="seo-shell-header">
-        <strong>SVGlo</strong>
-        <span> — SVG 转 ${format}</span>
-      </header>
-      <nav class="seo-shell-tools" aria-label="SVGlo 图片转换工具">
-        <a href="/zh-cn/">图片转 SVG</a>
-        <a href="/zh-cn/svg-to-jpg/">SVG 转 JPG</a>
-        <a href="/zh-cn/svg-to-png/">SVG 转 PNG</a>
-        <a href="/zh-cn/about/">关于我们</a>
-        <a href="/zh-cn/contact/">联系我们</a>
-        <a href="/zh-cn/privacy/">隐私政策</a>
-        <a href="/zh-cn/terms/">使用条款</a>
-        <a href="${tool === 'jpg' ? SVG_TO_JPG_PATH : SVG_TO_PNG_PATH}" lang="en">English</a>
-      </nav>
-      <main class="seo-shell-main">
-        <h1>${escapeMarkup(copy.heading)} <span>${escapeMarkup(copy.headingAccent)}</span></h1>
-        <p>${escapeMarkup(copy.lead)}</p>
-        <ul>
-${copy.steps.map((step) => `          <li>${escapeMarkup(step.title)}：${escapeMarkup(step.body)}</li>`).join('\n')}
-        </ul>
-        <article class="seo-shell-article">
-          <p class="article-intro">${escapeMarkup(article.intro)}</p>
-${sections}
-          <section aria-labelledby="svg-${tool}-faq-title">
-            <h2 id="svg-${tool}-faq-title">${escapeMarkup(copy.faqTitle)}</h2>
-${faq}
-          </section>
-        </article>
-      </main>
-    </div>`;
-}
-
-function buildZhCNToolHtml(homeHtml: string, tool: 'jpg' | 'png', origin = siteOrigin()): string {
-  return rewriteStaticPage(homeHtml, {
-    headTags: buildZhCNToolHeadTags(tool, origin),
-    title: zhCNToolPages[tool].metaTitle,
-    shell: buildZhCNToolShell(tool),
-    lang: 'zh-CN',
   });
 }
 
@@ -632,12 +504,12 @@ function buildZhCNSeoShell(): string {
       </header>
       <nav class="seo-shell-tools" aria-label="SVGlo 图片转换工具">
         <a href="/zh-cn/">图片转 SVG</a>
-        <a href="/zh-cn/svg-to-jpg/">SVG 转 JPG</a>
-        <a href="/zh-cn/svg-to-png/">SVG 转 PNG</a>
-        <a href="/zh-cn/about/">关于我们</a>
-        <a href="/zh-cn/contact/">联系我们</a>
-        <a href="/zh-cn/privacy/">隐私政策</a>
-        <a href="/zh-cn/terms/">使用条款</a>
+        <a href="/svg-to-jpg/">SVG 转 JPG</a>
+        <a href="/svg-to-png/">SVG 转 PNG</a>
+        <a href="/about/">关于我们</a>
+        <a href="/contact/">联系我们</a>
+        <a href="/privacy/">隐私政策</a>
+        <a href="/terms/">使用条款</a>
         <a href="/" lang="en">English</a>
       </nav>
       <main class="seo-shell-main">
@@ -730,22 +602,10 @@ function buildSitemap(origin: string, lastmod = new Date().toISOString().slice(0
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>${escapeMarkup(`${origin}${ZH_CN_SVG_TO_JPG_PATH}`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
     <loc>${escapeMarkup(`${origin}${SVG_TO_PNG_PATH}`)}</loc>
     <lastmod>${lastmod}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>${escapeMarkup(`${origin}${ZH_CN_SVG_TO_PNG_PATH}`)}</loc>
-    <lastmod>${lastmod}</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.8</priority>
   </url>
 ${buildLegalSitemapEntries(origin, lastmod)}
 </urlset>
@@ -753,16 +613,14 @@ ${buildLegalSitemapEntries(origin, lastmod)}
 }
 
 function buildLegalSitemapEntries(origin: string, lastmod: string): string {
-  return LEGAL_PAGE_IDS
-    .flatMap((page) =>
-      (['en', 'zh-CN'] as const).map((targetLocale) => `  <url>
-    <loc>${escapeMarkup(`${origin}${localizedPath(`/${page}/`, targetLocale)}`)}</loc>
+  return LEGAL_PAGE_IDS.map(
+    (page) => `  <url>
+    <loc>${escapeMarkup(`${origin}/${page}/`)}</loc>
     <lastmod>${lastmod}</lastmod>
     <changefreq>yearly</changefreq>
-    <priority>${targetLocale === 'en' ? '0.3' : '0.2'}</priority>
-  </url>`),
-    )
-    .join('\n');
+    <priority>0.3</priority>
+  </url>`,
+  ).join('\n');
 }
 
 function buildRobots(origin: string): string {
@@ -805,26 +663,23 @@ function buildAdSenseSnippet(): string | null {
   return `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-${publisherId}" crossorigin="anonymous"></script>`;
 }
 
-function buildLegalHeadTags(page: LegalPageId, targetLocale: Locale, origin = siteOrigin()): string {
-  const copy = legalPages[targetLocale][page];
-  const canonical = `${origin}${localizedPath(`/${page}/`, targetLocale)}`;
-  const englishCanonical = `${origin}${localizedPath(`/${page}/`, 'en')}`;
-  const chineseCanonical = `${origin}${localizedPath(`/${page}/`, 'zh-CN')}`;
+function buildLegalHeadTags(page: LegalPageId, origin = siteOrigin()): string {
+  const copy = legalPages[page];
+  const canonical = `${origin}/${page}/`;
   const image = `${origin}${OG_IMAGE_PATH}`;
 
   return [
     `<meta name="description" content="${escapeMarkup(copy.metaDescription)}" />`,
     `<link rel="canonical" href="${escapeMarkup(canonical)}" />`,
-    `<link rel="alternate" hreflang="en" href="${escapeMarkup(englishCanonical)}" />`,
-    `<link rel="alternate" hreflang="zh-CN" href="${escapeMarkup(chineseCanonical)}" />`,
-    `<link rel="alternate" hreflang="x-default" href="${escapeMarkup(englishCanonical)}" />`,
+    `<link rel="alternate" hreflang="en" href="${escapeMarkup(canonical)}" />`,
+    `<link rel="alternate" hreflang="x-default" href="${escapeMarkup(canonical)}" />`,
     `<meta property="og:type" content="website" />`,
     `<meta property="og:site_name" content="SVGlo" />`,
     `<meta property="og:title" content="${escapeMarkup(copy.metaTitle)}" />`,
     `<meta property="og:description" content="${escapeMarkup(copy.metaDescription)}" />`,
     `<meta property="og:url" content="${escapeMarkup(canonical)}" />`,
     `<meta property="og:image" content="${escapeMarkup(image)}" />`,
-    `<meta property="og:locale" content="${targetLocale === 'zh-CN' ? 'zh_CN' : 'en_US'}" />`,
+    `<meta property="og:locale" content="en_US" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeMarkup(copy.metaTitle)}" />`,
     `<meta name="twitter:description" content="${escapeMarkup(copy.metaDescription)}" />`,
@@ -832,7 +687,7 @@ function buildLegalHeadTags(page: LegalPageId, targetLocale: Locale, origin = si
   ].join('\n    ');
 }
 
-function buildLegalShell(copy: LegalPageCopy, targetLocale: Locale): string {
+function buildLegalShell(copy: LegalPageCopy): string {
   const sections = copy.sections
     .map((section) => {
       const body = section.blocks
@@ -848,24 +703,19 @@ ${body}
         </section>`;
     })
     .join('\n');
-  const isChinese = targetLocale === 'zh-CN';
-  const m = isChinese ? zhCN : en;
-  const home = isChinese ? '/zh-cn/' : '/';
-  const otherLocale: Locale = isChinese ? 'en' : 'zh-CN';
-  const otherHome = isChinese ? '/' : '/zh-cn/';
   const trustLinks = LEGAL_PAGE_IDS.map(
-    (id) => `        <a href="${localizedPath(`/${id}/`, targetLocale)}">${escapeMarkup(m.footer[id])}</a>`,
+    (id) => `        <a href="/${id}/">${escapeMarkup(en.footer[id])}</a>`,
   ).join('\n');
 
   return `<div class="seo-shell">
       <header class="seo-shell-header">
         <strong>SVGlo</strong>
-        <span> — ${escapeMarkup(m.header.tagline)}</span>
+        <span> — ${escapeMarkup(en.header.tagline)}</span>
       </header>
-      <nav class="seo-shell-tools" aria-label="${isChinese ? 'SVGlo 页面导航' : 'SVGlo site navigation'}">
-        <a href="${home}">${escapeMarkup(m.header.imageToSvg)}</a>
+      <nav class="seo-shell-tools" aria-label="SVGlo site navigation">
+        <a href="/">${escapeMarkup(en.header.imageToSvg)}</a>
 ${trustLinks}
-        <a href="${otherHome}" lang="${otherLocale}">${otherLocale === 'en' ? 'English' : '简体中文'}</a>
+        <a href="/zh-cn/" lang="zh-CN">简体中文</a>
       </nav>
       <main class="seo-shell-main">
         <h1>${escapeMarkup(copy.title)}</h1>
@@ -878,18 +728,13 @@ ${sections}
     </div>`;
 }
 
-function buildLegalHtml(
-  homeHtml: string,
-  page: LegalPageId,
-  targetLocale: Locale,
-  origin = siteOrigin(),
-): string {
-  const copy = legalPages[targetLocale][page];
+function buildLegalHtml(homeHtml: string, page: LegalPageId, origin = siteOrigin()): string {
+  const copy = legalPages[page];
   return rewriteStaticPage(homeHtml, {
-    headTags: buildLegalHeadTags(page, targetLocale, origin),
+    headTags: buildLegalHeadTags(page, origin),
     title: copy.metaTitle,
-    shell: buildLegalShell(copy, targetLocale),
-    lang: targetLocale,
+    shell: buildLegalShell(copy),
+    lang: 'en',
   });
 }
 
@@ -968,16 +813,14 @@ function buildNotFoundHtml(origin: string): string {
 `;
 }
 
-/** Matches a legal page at root or under /zh-cn, with an optional index.html. */
+/** Matches an English legal page at root, with an optional index.html. */
 const LEGAL_APP_PATH_RE = new RegExp(
-  `^(?:/zh-cn)?/(?:${LEGAL_PAGE_IDS.join('|')})(?:/index\\.html)?/?$`,
+  `^/(?:${LEGAL_PAGE_IDS.join('|')})(?:/index\\.html)?/?$`,
 );
 
 function isKnownAppPath(pathname: string): boolean {
   if (pathname === '/' || pathname === '/index.html') return true;
   if (pathname === '/zh-cn' || pathname === '/zh-cn/' || pathname === '/zh-cn/index.html') return true;
-  if (pathname === '/zh-cn/svg-to-jpg' || pathname === '/zh-cn/svg-to-jpg/' || pathname === '/zh-cn/svg-to-jpg/index.html') return true;
-  if (pathname === '/zh-cn/svg-to-png' || pathname === '/zh-cn/svg-to-png/' || pathname === '/zh-cn/svg-to-png/index.html') return true;
   if (pathname === '/svg-to-jpg' || pathname === '/svg-to-jpg/' || pathname === '/svg-to-jpg/index.html') return true;
   if (pathname === '/svg-to-png' || pathname === '/svg-to-png/' || pathname === '/svg-to-png/index.html') return true;
   if (pathname === '/404' || pathname === '/404.html') return true;
@@ -1069,34 +912,26 @@ export function staticHtmlPlugin(): Plugin {
         const svgToJpgDir = path.join(outDir, 'svg-to-jpg');
         const svgToPngDir = path.join(outDir, 'svg-to-png');
         const zhCNDir = path.join(outDir, 'zh-cn');
-        const zhCNSvgToJpgDir = path.join(zhCNDir, 'svg-to-jpg');
-        const zhCNSvgToPngDir = path.join(zhCNDir, 'svg-to-png');
         fs.mkdirSync(svgToJpgDir, { recursive: true });
         fs.mkdirSync(svgToPngDir, { recursive: true });
         fs.mkdirSync(zhCNDir, { recursive: true });
-        fs.mkdirSync(zhCNSvgToJpgDir, { recursive: true });
-        fs.mkdirSync(zhCNSvgToPngDir, { recursive: true });
         const homeHtml = fs.readFileSync(homeHtmlPath, 'utf8');
         fs.writeFileSync(path.join(svgToJpgDir, 'index.html'), buildSvgToJpgHtml(homeHtml, origin), 'utf8');
         fs.writeFileSync(path.join(svgToPngDir, 'index.html'), buildSvgToPngHtml(homeHtml, origin), 'utf8');
         fs.writeFileSync(path.join(zhCNDir, 'index.html'), buildZhCNHtml(homeHtml, origin), 'utf8');
-        fs.writeFileSync(path.join(zhCNSvgToJpgDir, 'index.html'), buildZhCNToolHtml(homeHtml, 'jpg', origin), 'utf8');
-        fs.writeFileSync(path.join(zhCNSvgToPngDir, 'index.html'), buildZhCNToolHtml(homeHtml, 'png', origin), 'utf8');
 
         for (const page of LEGAL_PAGE_IDS) {
-          for (const targetLocale of ['en', 'zh-CN'] as const) {
-            const dir = path.join(outDir, localizedPath(`/${page}/`, targetLocale).replace(/^\/|\/$/g, ''));
-            fs.mkdirSync(dir, { recursive: true });
-            fs.writeFileSync(
-              path.join(dir, 'index.html'),
-              buildLegalHtml(homeHtml, page, targetLocale, origin),
-              'utf8',
-            );
-          }
+          const dir = path.join(outDir, page);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(
+            path.join(dir, 'index.html'),
+            buildLegalHtml(homeHtml, page, origin),
+            'utf8',
+          );
         }
       }
 
-      console.log(`\n  static HTML: / + ${ZH_CN_PATH} + ${SVG_TO_JPG_PATH} + ${ZH_CN_SVG_TO_JPG_PATH} + ${SVG_TO_PNG_PATH} + ${ZH_CN_SVG_TO_PNG_PATH} + legal pages + 404.html   site: ${origin}${adsTxt ? '   AdSense: enabled' : '   AdSense: not enabled (set ADSENSE_PUBLISHER_ID)'}\n`);
+      console.log(`\n  static HTML: / + ${ZH_CN_PATH} + ${SVG_TO_JPG_PATH} + ${SVG_TO_PNG_PATH} + legal pages + 404.html   site: ${origin}${adsTxt ? '   AdSense: enabled' : '   AdSense: not enabled (set ADSENSE_PUBLISHER_ID)'}\n`);
     },
 
     configurePreviewServer(server) {

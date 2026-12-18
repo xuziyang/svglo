@@ -58,7 +58,7 @@ dist/
   contact/
   privacy/
   terms/
-  zh-cn/                 # Simplified Chinese routes, including about/contact/privacy/terms
+  zh-cn/                 # Simplified Chinese landing page (the only Chinese route)
   404.html               # English static 404 (noindex); static hosts auto-serve it
   sitemap.xml
   robots.txt
